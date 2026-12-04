@@ -3,16 +3,20 @@
 // spec). tests/parity.test.ts checks every frame against hashes exported by the
 // Python renderer. Masks are never modified, resampled or redrawn.
 import limits from "../generated/limits.json";
+import { CANVAS_H, HOME, midOffset, splitEffects, type Mode, type Off, type Pt, type Rect } from "./habitat";
 
-export const HABITAT_W = 64;
-export const HABITAT_H = 32;
+// Three sizes, never interchangeable: the source ASSET frame (64 x 32, never resized), the LOGICAL canvas
+// (64 x 64 stacked, or 64 x 32 in single-panel mode) and the HARDWARE framebuffer (128 x 32 chained).
+export const ASSET_W = 64;
+export const ASSET_H = 32;
+export const HABITAT_W = ASSET_W;
+export const HABITAT_H = ASSET_H;
 export const ROW_BYTES = 8;
 export const MASK_BYTES = 256;
 export const LAYER_NAMES = ["sheep_a", "sheep_b", "effects"] as const;
 
 export type Masks = readonly [Uint8Array, Uint8Array, Uint8Array];
 export type Colours = readonly [string, string, string];
-export type Mode = "chained" | "single";
 
 export interface Frame {
   durationMs: number;
@@ -96,43 +100,95 @@ export function scaleColour(rgb: readonly number[], permille: number, clamp = tr
   return rgb.map((c) => Math.floor((c * p + 500) / 1000)) as [number, number, number];
 }
 
-export function hardwareSize(mode: Mode): { w: number; h: number } {
-  return mode === "chained" ? { w: limits.chained_display.width, h: limits.chained_display.height } : { w: HABITAT_W, h: HABITAT_H };
+export interface TextOverlay {
+  pixels: readonly Pt[];
+  colour: string;
+  box: Rect | null; // non-text pixels inside this box are suppressed so the text is never covered
+}
+export interface SceneOptions {
+  mode?: Mode;
+  offA?: Off;
+  offB?: Off;
+  extraS?: Off;
+  text?: TextOverlay | null;
+  blackout?: boolean;
+  clamp?: boolean; // false is for the on-screen preview only and never models hardware
+}
+
+export function litPixels(mask: Uint8Array): Pt[] {
+  const out: Pt[] = [];
+  for (let y = 0; y < ASSET_H; y++) for (let x = 0; x < ASSET_W; x++) if (mask[y * ROW_BYTES + (x >> 3)] & (0x80 >> (x & 7))) out.push([x, y]);
+  return out;
 }
 
 /**
- * Compose one frame into an RGB hardware buffer (w*h*3 bytes, row-major).
- * Whole buffer starts black; the habitat is clipped to 64x32 then offset by
- * `origin`; layers draw A, B, effects with later layers overwriting.
- * `clamp=false` is for the on-screen preview only and never models hardware.
+ * One frame on the LOGICAL canvas (64 x 64, or 64 x 32 in single mode) as RGB bytes, row-major. Mirrors
+ * scripts/reference_renderer.compose_logical: sheep A and B are shifted as whole blocks (never scaled),
+ * effects follow the sheep they sit with, shared effects follow the midpoint, text is drawn last and keeps
+ * its box clear. Layer order, later over earlier: A, B, effects (A-owned, B-owned, shared), text.
  */
-export function compose(
-  masks: Masks,
-  colours: Colours,
-  scalePermille: number,
-  origin: number,
-  mode: Mode = "chained",
-  blackout = false,
-  clamp = true,
-): Uint8Array {
-  const { w, h } = hardwareSize(mode);
-  if (mode === "single" && origin !== 0) throw new Error("single-panel mode requires origin 0");
-  if (mode === "chained" && !(limits.allowed_habitat_origins as number[]).includes(origin)) throw new Error("origin must be 0 or 64");
-  const buf = new Uint8Array(w * h * 3);
-  if (blackout) return buf;
-  const rgbs = colours.map((c) => scaleColour(parseHex(c), scalePermille, clamp));
-  for (let l = 0; l < 3; l++) {
-    const [r, g, b] = rgbs[l];
-    for (let y = 0; y < HABITAT_H; y++) {
-      for (let x = 0; x < HABITAT_W; x++) {
-        if (masks[l][y * ROW_BYTES + (x >> 3)] & (0x80 >> (x & 7))) {
-          const o = (y * w + origin + x) * 3;
-          buf[o] = r;
-          buf[o + 1] = g;
-          buf[o + 2] = b;
-        }
-      }
+export function composeLogical(masks: Masks, colours: Colours, scalePermille: number, opts: SceneOptions = {}): Uint8Array {
+  const mode = opts.mode ?? "stacked";
+  const h = CANVAS_H[mode];
+  const offA = opts.offA ?? HOME[mode][0];
+  const offB = opts.offB ?? HOME[mode][1];
+  const extra = opts.extraS ?? [0, 0];
+  const buf = new Uint8Array(ASSET_W * h * 3);
+  if (opts.blackout) return buf;
+  const clamp = opts.clamp ?? true;
+  const [ra, rb, rf] = colours.map((c) => scaleColour(parseHex(c), scalePermille, clamp));
+  const box = opts.text?.box ?? null;
+  const put = (pts: readonly Pt[], off: Off, rgb: readonly number[]) => {
+    for (const [sx, sy] of pts) {
+      const x = sx + off[0];
+      const y = sy + off[1];
+      if (x < 0 || x >= ASSET_W || y < 0 || y >= h) continue;
+      if (box && x >= box[0] && x <= box[2] && y >= box[1] && y <= box[3]) continue;
+      const o = (y * ASSET_W + x) * 3;
+      buf[o] = rgb[0];
+      buf[o + 1] = rgb[1];
+      buf[o + 2] = rgb[2];
+    }
+  };
+  put(litPixels(masks[0]), offA, ra);
+  put(litPixels(masks[1]), offB, rb);
+  const fx = splitEffects(litPixels(masks[2]));
+  const mid = midOffset(offA, offB);
+  put(fx.a, offA, rf);
+  put(fx.b, offB, rf);
+  put(fx.s, [mid[0] + extra[0], mid[1] + extra[1]], rf);
+  if (opts.text) {
+    const [r, g, b] = scaleColour(parseHex(opts.text.colour), scalePermille, clamp);
+    for (const [x, y] of opts.text.pixels) {
+      if (x < 0 || x >= ASSET_W || y < 0 || y >= h) continue;
+      const o = (y * ASSET_W + x) * 3;
+      buf[o] = r;
+      buf[o + 1] = g;
+      buf[o + 2] = b;
     }
   }
   return buf;
+}
+
+export interface Topology {
+  topIsFar: boolean;
+  rotateFar: boolean;
+  rotateBoard: boolean;
+}
+export const DEFAULT_TOPOLOGY: Topology = { topIsFar: true, rotateFar: true, rotateBoard: false };
+
+/**
+ * Hardware (column, row) of a logical pixel, or null off the canvas. Far panel = hardware columns 0-63,
+ * board panel = 64-127; logical rows 0-31 are the top panel and 32-63 the bottom one; each panel is rotated
+ * on its own, never the whole canvas. Mirrors reference_renderer.logical_to_hardware and renderer._plot.
+ */
+export function logicalToHardware(x: number, y: number, mode: Mode = "stacked", t: Topology = DEFAULT_TOPOLOGY): [number, number] | null {
+  if (mode === "single") return x >= 0 && x < ASSET_W && y >= 0 && y < ASSET_H ? [x, y] : null;
+  if (x < 0 || x >= ASSET_W || y < 0 || y >= 64) return null;
+  const top = y < ASSET_H;
+  const ly = top ? y : y - ASSET_H;
+  const far = top === t.topIsFar;
+  const rot = far ? t.rotateFar : t.rotateBoard;
+  const base = far ? 0 : 64;
+  return rot ? [base + (ASSET_W - 1 - x), ASSET_H - 1 - ly] : [base + x, ly];
 }

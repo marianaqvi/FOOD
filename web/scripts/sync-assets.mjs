@@ -9,6 +9,7 @@ const repo = resolve(here, "..", "..");
 const jobs = [
   [resolve(repo, "assets/food_sheep_animation_assets.json"), resolve(here, "../public/assets/food_sheep_animation_assets.json")],
   [resolve(repo, "shared/limits.json"), resolve(here, "../src/generated/limits.json")],
+  [resolve(repo, "shared/font.json"), resolve(here, "../src/generated/font.json")],
 ];
 for (const [from, to] of jobs) {
   if (!existsSync(from)) {

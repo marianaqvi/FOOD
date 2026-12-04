@@ -3,6 +3,7 @@
 // Limits come from shared/limits.json (copied by `npm run sync-assets`); the firmware keeps
 // its own copy of the hard limits and tests assert they agree.
 import limits from "../generated/limits.json";
+import { AUTO_SIZE, TEXT_SIZES, layoutText, normaliseMessage } from "./text";
 
 export const SCHEMA_VERSION = 1;
 export const REACTION_IDS: readonly string[] = limits.reaction_ids;
@@ -43,6 +44,12 @@ export interface Preset {
   name: string;
   colors: Colors;
 }
+export interface TextSettings {
+  enabled: boolean;
+  message: string; // stored upper-case; letters, numbers and . , ! ? - : ' + /
+  color: Hex;
+  size: number; // 0 = automatic (the default), 1 or 2
+}
 export interface Settings {
   schema_version: number;
   revision: number;
@@ -55,6 +62,7 @@ export interface Settings {
   reactions: Record<string, ReactionSetting>;
   events: Record<string, string | null>; // event name -> reaction id
   presets: Preset[];
+  text: TextSettings; // small capitals drawn over the sheep, centred on the join of the two panels
   blackout: boolean; // changed only through commands; survives reboot until explicit resume
 }
 
@@ -68,6 +76,7 @@ export interface SettingsPatch {
   reactions?: Record<string, Partial<ReactionSetting>>;
   events?: Record<string, string | null>;
   presets?: Preset[];
+  text?: Partial<TextSettings>;
 }
 
 export type Result<T> = { ok: true; value: T } | { ok: false; errors: string[] };
@@ -97,6 +106,7 @@ export function defaultSettings(now = new Date(0).toISOString()): Settings {
     reactions,
     events,
     presets: [],
+    text: { enabled: false, message: "HELLO WORLD", color: limits.default_colors.sheep_a, size: AUTO_SIZE },
     blackout: false,
   };
 }
@@ -148,7 +158,7 @@ export function validateSettingsPatch(input: unknown): Result<SettingsPatch> {
   const errors: string[] = [];
   const out: SettingsPatch = {};
   if (!isObj(input)) return { ok: false, errors: ["patch must be an object"] };
-  unknownKeys(input, ["names", "colors", "effects_linked", "brightness_percent", "ambient", "reactions", "events", "presets"], "", errors);
+  unknownKeys(input, ["names", "colors", "effects_linked", "brightness_percent", "ambient", "reactions", "events", "presets", "text"], "", errors);
 
   if ("names" in input) {
     const n = input.names;
@@ -285,6 +295,31 @@ export function validateSettingsPatch(input: unknown): Result<SettingsPatch> {
       out.presets = list;
     }
   }
+  if ("text" in input) {
+    const t = input.text;
+    if (!isObj(t)) errors.push("text: must be an object");
+    else {
+      unknownKeys(t, ["enabled", "message", "color", "size", "position"], "text.", errors); // "position" is a retired field: accepted, ignored
+      out.text = {};
+      if ("enabled" in t) {
+        if (typeof t.enabled !== "boolean") errors.push("text.enabled: must be a boolean");
+        else out.text.enabled = t.enabled;
+      }
+      if ("message" in t) {
+        const m = typeof t.message === "string" ? normaliseMessage(t.message) : ({ ok: false, error: "must be a string" } as const);
+        if (!m.ok) errors.push(`text.message: ${m.error}`);
+        else out.text.message = m.message;
+      }
+      if ("color" in t) {
+        const h = hex(t.color, "text.color", errors);
+        if (h !== undefined) out.text.color = h;
+      }
+      if ("size" in t) {
+        if (typeof t.size !== "number" || (t.size !== AUTO_SIZE && !TEXT_SIZES.includes(t.size))) errors.push("text.size: must be 0 (automatic), 1 or 2");
+        else out.text.size = t.size;
+      }
+    }
+  }
   return errors.length ? { ok: false, errors } : { ok: true, value: out };
 }
 
@@ -299,6 +334,7 @@ export function applyPatch(base: Settings, patch: SettingsPatch): Result<Setting
   if (patch.reactions) for (const [id, s] of Object.entries(patch.reactions)) Object.assign(next.reactions[id], s);
   if (patch.events) Object.assign(next.events, patch.events);
   if (patch.presets) next.presets = patch.presets;
+  if (patch.text) Object.assign(next.text, patch.text);
 
   const errors: string[] = [];
   for (const [ev, id] of Object.entries(next.events)) {
@@ -307,6 +343,8 @@ export function applyPatch(base: Settings, patch: SettingsPatch): Result<Setting
   for (const id of next.ambient.rotation) if (!next.reactions[id].enabled) errors.push(`ambient.rotation: ${id} is disabled`);
   if (next.ambient.mode === "rotation" && next.ambient.rotation.length === 0) errors.push("ambient.rotation: choose at least one reaction for rotation mode");
   if (!next.reactions.idle.enabled) errors.push("reactions.idle: idle cannot be disabled (it is the fallback)");
+  const lt = layoutText(next.text.message, next.text.size);
+  if (!lt.ok) errors.push(`text: ${lt.error}`); // the stored message must always be displayable on the 64 x 64 square
   return errors.length ? { ok: false, errors } : { ok: true, value: next };
 }
 
@@ -364,6 +402,50 @@ export function validateCommandRequest(input: unknown): Result<CommandRequest> {
   return errors.length || !out ? { ok: false, errors } : { ok: true, value: out };
 }
 
+// ---- scenes ------------------------------------------------------------------------------
+
+/** A complete scene: the look (colours, brightness, message) plus what to play, applied atomically. */
+export interface SceneRequest {
+  expected_revision?: number;
+  scene: SettingsPatch;
+  play: Extract<CommandRequest, { type: "play" | "idle" }>;
+  request_id?: string;
+}
+const SCENE_KEYS = ["names", "colors", "effects_linked", "brightness_percent", "text"];
+
+export function validateSceneRequest(input: unknown): Result<SceneRequest> {
+  const errors: string[] = [];
+  if (!isObj(input)) return { ok: false, errors: ["body must be an object"] };
+  unknownKeys(input, ["expected_revision", "scene", "play", "ttl_s", "request_id"], "", errors);
+  let expected: number | undefined;
+  if ("expected_revision" in input) expected = num(input.expected_revision, "expected_revision", 1, 1e9, errors, true);
+  let patch: SettingsPatch = {};
+  if (!("scene" in input)) errors.push("scene: required");
+  else if (!isObj(input.scene)) errors.push("scene: must be an object");
+  else {
+    for (const k of Object.keys(input.scene)) if (!SCENE_KEYS.includes(k)) errors.push(`scene.${k}: not part of a scene`);
+    const v = validateSettingsPatch(input.scene);
+    if (!v.ok) errors.push(...v.errors.map((e) => `scene.${e}`));
+    else patch = v.value;
+  }
+  let play: SceneRequest["play"] | undefined;
+  if (!isObj(input.play)) errors.push("play: required");
+  else {
+    const type = input.play.type;
+    if (type !== "play" && type !== "idle") errors.push("play.type: must be play or idle");
+    else {
+      const merged: Record<string, unknown> = { ...input.play };
+      if (input.request_id !== undefined) merged.request_id = input.request_id;
+      if (input.ttl_s !== undefined) merged.ttl_s = input.ttl_s;
+      const c = validateCommandRequest(merged);
+      if (!c.ok) errors.push(...c.errors.map((e) => `play.${e}`));
+      else play = c.value as SceneRequest["play"];
+    }
+  }
+  if (errors.length || !play) return { ok: false, errors };
+  return { ok: true, value: { expected_revision: expected, scene: patch, play, request_id: play.request_id } };
+}
+
 // ---- device payloads ---------------------------------------------------------------------
 
 export interface DeviceCommand {
@@ -374,6 +456,7 @@ export interface DeviceCommand {
   cycles: number;
   hold: boolean;
   expires_at: string;
+  requires_revision: number | null; // the settings revision this command was sent with: play it only once applied
 }
 export interface DeviceConfig {
   schema_version: number;
@@ -383,6 +466,9 @@ export interface DeviceConfig {
   brightness_percent: number;
   ambient: Ambient;
   enabled_reactions: string[];
+  /** size is 1 or 2; auto_size tells current firmware to pick the size itself. Older firmware ignores
+   *  auto_size and expects size 1 or 2 plus a "position", so both are still sent (backward compatible). */
+  text: { enabled: boolean; message: string; color: Hex; size: number; position: string; auto_size: boolean };
   command: DeviceCommand | null;
   blackout: boolean;
   poll_interval_s: number;
@@ -403,6 +489,7 @@ export function buildDeviceConfig(s: Settings, command: DeviceCommand | null, as
     brightness_percent: s.brightness_percent,
     ambient: s.ambient,
     enabled_reactions: REACTION_IDS.filter((id) => s.reactions[id].enabled),
+    text: { enabled: s.text.enabled, message: s.text.message, color: s.text.color, size: s.text.size === AUTO_SIZE ? 1 : s.text.size, position: "bottom", auto_size: s.text.size === AUTO_SIZE },
     command,
     blackout: s.blackout,
     poll_interval_s: TIMING.poll,

@@ -3,7 +3,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "FOOD / Sheep habitat control room",
-  description: "Local preview of the two-sheep reception habitat",
+  description: "Direct the two little sheep that live on the reception display",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

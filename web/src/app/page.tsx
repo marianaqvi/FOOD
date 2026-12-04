@@ -4,11 +4,8 @@ export default function Home() {
   return (
     <main>
       <header>
-        <div>
-          <span className="eyebrow">FOOD Arts &amp; Technology · Reception</span>
-          <h1>Sheep habitat</h1>
-        </div>
-        <small className="muted">Control room · milestone 3</small>
+        <span className="eyebrow">FOOD · Arts &amp; Technology</span>
+        <h1>Sheep Habitat</h1>
       </header>
       <ControlRoom />
     </main>

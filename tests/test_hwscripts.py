@@ -52,8 +52,9 @@ class PowerModule(unittest.TestCase):
         self.assertEqual(power.HARD_MAX_PERMILLE, lim["rgb_scale"]["hard_max_permille"])
         self.assertEqual(power.DEFAULT_PERMILLE, lim["rgb_scale"]["default_permille"])
         self.assertEqual(power.MAX_LIT_PIXELS, lim["max_lit_habitat_pixels"])
-        self.assertEqual((power.HABITAT_W, power.HABITAT_H), (lim["habitat"]["width"], lim["habitat"]["height"]))
-        self.assertEqual(list(power.ALLOWED_ORIGINS), lim["allowed_habitat_origins"])
+        self.assertEqual((power.ASSET_W, power.ASSET_H), (lim["asset"]["width"], lim["asset"]["height"]))
+        self.assertEqual((power.LOGICAL_W, power.LOGICAL_H), (lim["logical_display"]["width"], lim["logical_display"]["height"]))
+        self.assertEqual(power.MAX_TEXT_PIXELS, lim["max_text_pixels"])
 
     def test_scaling_matches_reference_renderer(self):
         for rgb in [(0xF0, 0xF5, 0xF1), (0xFF, 0xB3, 0x4F), (255, 255, 255), (0, 0, 0), (1, 5, 9)]:
@@ -324,10 +325,10 @@ class StageRunner(unittest.TestCase):
             self.assertEqual(h.lit_frames(), [want])
             assert_always_safe(self, h.i75)
         h = RunnerHarness()
-        for _ in range(7):
+        for _ in range(9):
             h.hold(False, True, 100)
             h.release()
-        self.assertEqual(h.runner.stage, 1)  # wraps after stage 7
+        self.assertEqual(h.runner.stage, 1)  # wraps after stage 9
 
     def test_arm_gesture_does_not_change_stage(self):
         h = RunnerHarness()
@@ -608,7 +609,7 @@ class ClipStages(unittest.TestCase):
 
     def ref_frames(self, rid):
         import test_player as tp
-        return [tp.reference_lit(rec, "single", 0, power.RUN_PERMILLE, ("#F0F5F1",) * 3) for rec in tp.records(rid)]
+        return [tp.reference_hw(rec, "single", power.RUN_PERMILLE, ("#F0F5F1",) * 3) for rec in tp.records(rid)]
 
     def test_stage_5_plays_idle_for_30s_then_blanks_and_disarms(self):
         h = self.harness()
@@ -640,11 +641,29 @@ class ClipStages(unittest.TestCase):
         import test_player as tp
         tp.assert_snapshots_safe(self, h.i75)
 
-    def test_clips_refuse_in_chained_variants_and_light_nothing(self):
+    def test_clips_in_chained_variants_run_on_the_stacked_square_through_the_layout(self):
         h = self.harness(variant=5)
+        h.mod.LAYOUT_LOADER = lambda: type("L", (), {"MODE": "stacked", "TOP_PANEL": "far", "ROTATE_FAR_PANEL": True, "ROTATE_BOARD_PANEL": False})
+        self.run_stage_n(h, 5)
+        shots = [s.lit() for s in h.i75.snapshots][:-1]
+        self.assertGreater(len(shots), 150)
+        import test_player as tp
+        want = tp.reference_hw(tp.records("idle")[0], "stacked", power.RUN_PERMILLE, ("#F0F5F1",) * 3, (True, True, False))
+        self.assertEqual(shots[0], want)
+        for lit in shots:
+            self.assertTrue(all(0 <= x < 128 and 0 <= y < 32 for x, y in lit))
+        tp.assert_snapshots_safe(self, h.i75)
+
+    def test_chained_variants_refuse_when_no_layout_has_been_chosen(self):
+        h = self.harness(variant=5)
+
+        def missing():
+            raise ImportError("no layout")
+
+        h.mod.LAYOUT_LOADER = missing
         self.run_stage_n(h, 5)
         self.assertEqual(h.lit_frames(), [])
-        self.assertTrue(any("REFUSED" in l and "single-panel" in l for l in h.logs))
+        self.assertTrue(any("REFUSED" in l and "layout" in l for l in h.logs))
 
     def test_clip_refused_when_animation_files_are_missing(self):
         h = self.harness(assets="/definitely/not/here")
@@ -686,6 +705,7 @@ class ClipStages(unittest.TestCase):
         self.assertIn("clip done", text)
         self.assertIn("clip frames=", text)
         h2 = self.harness(variant=5)
+        h2.mod.LAYOUT_LOADER = lambda: (_ for _ in ()).throw(ImportError("no layout"))
         self.run_stage_n(h2, 5)
         with open(self.report) as fh:
             self.assertIn("REFUSED", fh.read())
@@ -715,7 +735,7 @@ class NetworkStageAndAutostart(unittest.TestCase):
         import renderer as renderer_mod
         import test_network as tn
 
-        rend = renderer_mod.Renderer(h.i75, h.gfx, "single", 0, 200)
+        rend = renderer_mod.Renderer(h.i75, h.gfx, "single", 200)
         clock = player_mod.Clock(now_fn=lambda: h.t)
         pl = player_mod.Player(rend, os.path.join(REPO, "firmware", "assets"), clock=clock, log=lambda m: None)
         pl.load()
@@ -728,7 +748,7 @@ class NetworkStageAndAutostart(unittest.TestCase):
         h = RunnerHarness(variant=variant)
         h.mod.ASSETS_DIR = os.path.join(REPO, "firmware", "assets")
         if builder:
-            h.mod.APP_BUILDER = lambda i75, gfx, log: self.make_app(h)
+            h.mod.APP_BUILDER = lambda i75, gfx, log, lay=None: self.make_app(h)
         h.mod.AUTOSTART_FILE = os.path.join(self.tmp, "autostart")
         h.mod.CRASH_FILE = os.path.join(self.tmp, "crashes")
         return h
@@ -767,16 +787,17 @@ class NetworkStageAndAutostart(unittest.TestCase):
         self.assertEqual(h.lit_frames(), [])
         self.assertTrue(any("not armed" in l for l in h.logs))
         h2 = self.harness(variant=5)
+        h2.mod.LAYOUT_LOADER = lambda: (_ for _ in ()).throw(ImportError("no layout"))
         self.select7(h2)
         h2.arm()
         h2.run_a()
         self.assertEqual(h2.lit_frames(), [])
-        self.assertTrue(any("REFUSED" in l and "single-panel" in l for l in h2.logs))
+        self.assertTrue(any("REFUSED" in l and "layout" in l for l in h2.logs))
 
     def test_stage_7_refuses_cleanly_when_the_secrets_or_modules_are_missing(self):
         h = self.harness(builder=False)
 
-        def boom(i75, gfx, log):
+        def boom(i75, gfx, log, lay=None):
             raise ImportError("no module named secrets")
 
         h.mod.APP_BUILDER = boom
@@ -796,7 +817,7 @@ class NetworkStageAndAutostart(unittest.TestCase):
             if h.t > 4000:
                 h.i75.buttons[0] = h.i75.buttons[1] = True
 
-        r = h.mod.run_unattended(h.i75, h.gfx, 1, 0, 1, log=h.logs.append, now=lambda: h.t, sleep_ms=sleep, reset=lambda: None, builder=lambda i, g, l: self.make_app(h))
+        r = h.mod.run_unattended(h.i75, h.gfx, 1, 0, 1, log=h.logs.append, now=lambda: h.t, sleep_ms=sleep, reset=lambda: None, builder=lambda i, g, l, lay=None: self.make_app(h))
         self.assertEqual(r, "stopped")
         self.assertGreater(len(h.i75.snapshots), 20)
         self.assertEqual(h.i75.snapshots[-1].lit(), {})
@@ -813,12 +834,13 @@ class NetworkStageAndAutostart(unittest.TestCase):
                 raise KeyboardInterrupt
 
         with self.assertRaises(KeyboardInterrupt):
-            h.mod.run_unattended(h.i75, h.gfx, 1, 0, 1, log=h.logs.append, now=lambda: h.t, sleep_ms=sleep, reset=lambda: None, builder=lambda i, g, l: self.make_app(h))
+            h.mod.run_unattended(h.i75, h.gfx, 1, 0, 1, log=h.logs.append, now=lambda: h.t, sleep_ms=sleep, reset=lambda: None, builder=lambda i, g, l, lay=None: self.make_app(h))
         self.assertGreater(len(h.i75.snapshots), 40)  # still animating well after the brief press
 
-    def test_autostart_refuses_in_chained_variants(self):
+    def test_autostart_refuses_in_chained_variants_without_a_layout(self):
         h = self.harness(variant=5)
-        r = h.mod.run_unattended(h.i75, h.gfx, 5, 0, 1, log=h.logs.append, now=lambda: h.t, sleep_ms=lambda ms: None, reset=lambda: None, builder=lambda i, g, l: self.make_app(h))
+        h.mod.LAYOUT_LOADER = lambda: (_ for _ in ()).throw(ImportError("no layout"))
+        r = h.mod.run_unattended(h.i75, h.gfx, 5, 0, 1, log=h.logs.append, now=lambda: h.t, sleep_ms=lambda ms: None, reset=lambda: None, builder=lambda i, g, l, lay=None: self.make_app(h))
         self.assertEqual(r, "refused")
         self.assertEqual(h.lit_frames(), [])
 
@@ -826,7 +848,7 @@ class NetworkStageAndAutostart(unittest.TestCase):
         h = self.harness()
         open(h.mod.AUTOSTART_FILE, "w").close()
 
-        def bad_builder(i, g, l):
+        def bad_builder(i, g, l, lay=None):
             a = self.make_app(h)
 
             def boom():
@@ -844,3 +866,94 @@ class NetworkStageAndAutostart(unittest.TestCase):
         self.assertFalse(os.path.exists(h.mod.AUTOSTART_FILE))
         self.assertEqual(h.i75.led, h.mod.RED)
         self.assertEqual(h.i75.snapshots[-1].lit(), {})
+
+
+class TextDemo(unittest.TestCase):
+    def setUp(self):
+        import habitat
+        import textlayout
+        self.tl = textlayout
+        self.hab = habitat
+
+    def harness(self, variant=5, lay=True):
+        h = RunnerHarness(variant=variant)
+        h.mod.ASSETS_DIR = os.path.join(REPO, "firmware", "assets")
+        h.mod.REPORT_FILE = os.path.join(tempfile.mkdtemp(), "last_run.txt")
+        if lay:
+            h.mod.LAYOUT_LOADER = lambda: type("L", (), {"MODE": "stacked", "TOP_PANEL": "far", "ROTATE_FAR_PANEL": True, "ROTATE_BOARD_PANEL": False})
+        return h
+
+    def select(self, h, stage):
+        while h.runner.stage != stage:
+            h.hold(False, True, 100)
+            h.release()
+
+    def test_stage_8_shows_hello_world_on_one_line_across_the_square_then_blanks(self):
+        import test_player as tp
+        h = self.harness()
+        self.select(h, 8)
+        h.arm()
+        h.run_a()
+        shots = [s.lit() for s in h.i75.snapshots]
+        self.assertEqual(len(shots), 2)  # one picture, then blank
+        want = {tp.rr.logical_to_hardware(x, y) for x, y in self.tl.layout("HELLO WORLD")}
+        self.assertEqual(set(shots[0]), want)
+        self.assertEqual(len(want), 90)
+        self.assertEqual(shots[1], {})
+        tp.assert_snapshots_safe(self, h.i75)
+
+    def test_stage_9_lights_the_eight_marker_dots_where_the_topology_puts_them(self):
+        import hwtest_common as hw
+        import test_player as tp
+        h = self.harness()
+        self.select(h, 9)
+        h.arm()
+        h.run_a()
+        shots = [s.lit() for s in h.i75.snapshots]
+        self.assertEqual(len(shots), 2)
+        self.assertEqual(set(shots[0]), {tp.rr.logical_to_hardware(x, y) for x, y in hw.MARKER_POINTS})
+        self.assertEqual(len(shots[0]), 8)
+        self.assertTrue(max(max(v) for v in shots[0].values()) <= hw.PROOF_MAX_CHANNEL, "marker dots stay at the sparse-proof level")
+        self.assertEqual(shots[1], {})
+
+    def test_stages_8_and_9_need_arming_a_layout_and_the_two_panel_display(self):
+        for stage in (8, 9):
+            h = self.harness()
+            self.select(h, stage)
+            h.run_a()
+            self.assertEqual(h.lit_frames(), [], stage)
+            h2 = self.harness(variant=1)
+            self.select(h2, stage)
+            h2.arm()
+            h2.run_a()
+            self.assertEqual(h2.lit_frames(), [], stage)
+            self.assertTrue(any("REFUSED" in l and "two-panel" in l for l in h2.logs), stage)
+            h3 = self.harness(lay=False)
+            h3.mod.LAYOUT_LOADER = lambda: (_ for _ in ()).throw(ImportError("no layout"))
+            self.select(h3, stage)
+            h3.arm()
+            h3.run_a()
+            self.assertEqual(h3.lit_frames(), [], stage)
+
+    def test_any_button_aborts_the_text_demo_and_blanks(self):
+        h = self.harness()
+        self.select(h, 8)
+        h.arm()
+        h.hold(True, False, 1100)
+        n = []
+
+        def press_later():
+            n.append(1)
+            if len(n) == 100:
+                h.i75.buttons[1] = True
+
+        h.on_sleep = press_later
+        h.release()
+        self.assertTrue(any("ABORTED" in l for l in h.logs))
+        self.assertEqual(h.i75.snapshots[-1].lit(), {})
+
+    def test_the_font_module_is_in_sync_with_the_shared_font_file(self):
+        sys.path.insert(0, os.path.join(REPO, "scripts"))
+        mf = importlib.import_module("make_font")
+        with open(os.path.join(REPO, "firmware", "fontdata.py")) as fh:
+            self.assertEqual(fh.read(), mf.render(), "run scripts/make_font.py")

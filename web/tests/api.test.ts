@@ -72,6 +72,14 @@ describe("schema validation", () => {
     [{ ambient: { mode: "party" } }],
     [{ ambient: { interval_s: 5 } }],
     [{ hardware_cap: 1000 }],
+    [{ text: { message: "<script>" } }],
+    [{ text: { message: "" } }],
+    [{ text: { message: "X".repeat(25) } }],
+    [{ text: { size: 3 } }],
+    [{ text: { color: "red" } }],
+    [{ text: { enabled: "yes" } }],
+    [{ text: { script: "x" } }],
+    [{ text: "HELLO" }],
     [{ blackout: true }],
     [{ revision: 99 }],
     ["string"],
@@ -113,6 +121,146 @@ describe("schema validation", () => {
       expect(b.ok).toBe(false); // birthday is mapped to the birthday event
       expect(c.ok).toBe(false);
     });
+  });
+});
+
+describe("text overlay setting", () => {
+  const patch = (t: unknown) => h.patchSettings(rq("PATCH", "/api/settings", { patch: { text: t } }, staffH), deps);
+  it("stores the message in capitals and sends it in the device config", async () => {
+    const r = await patch({ enabled: true, message: "welcome, sam!", color: "#75caff", size: 0 });
+    expect(r.status).toBe(200);
+    const cfg = await j(await h.deviceConfig(rq("GET", "/api/device/config", undefined, devH), deps));
+    expect(cfg.text).toEqual({ enabled: true, message: "WELCOME, SAM!", color: "#75CAFF", size: 1, position: "bottom", auto_size: true });
+  });
+  it("is off by default, automatic size, and has no position setting any more", async () => {
+    const cfg = await j(await h.deviceConfig(rq("GET", "/api/device/config", undefined, devH), deps));
+    expect(cfg.text).toEqual({ enabled: false, message: "HELLO WORLD", color: "#F0F5F1", size: 1, position: "bottom", auto_size: true });
+    expect(await (await patch({ position: "top" })).status).toBe(200); // a retired field is accepted and ignored
+    expect(Object.keys((await j(await h.getSettings(rq("GET", "/api/settings"), deps))).settings.text)).not.toContain("position");
+  });
+  it("refuses text that cannot be shown on one line of the square: too wide, too many pixels, bad characters", async () => {
+    expect((await patch({ size: 2, message: "HELLO WORLD" })).status).toBe(422); // size two is too wide
+    expect((await patch({ message: "A".repeat(24) })).status).toBe(422);
+    expect((await patch({ message: "NO <B> TAGS" })).status).toBe(422);
+    expect((await patch({ message: "emoji \u{1F411}" })).status).toBe(422);
+    expect((await j(await h.getSettings(rq("GET", "/api/settings"), deps))).settings.text.message).toBe("HELLO WORLD");
+  });
+  it("survives a restart and is part of undo", async () => {
+    await patch({ message: "FIRST" });
+    await patch({ message: "SECOND" });
+    const repo2 = new FileRepository(join(dir, "state.json"));
+    expect((await repo2.getSettings()).text.message).toBe("SECOND");
+    const u = await j(await h.undoSettings(rq("POST", "/api/settings/undo", {}, staffH), deps));
+    expect(u.settings.text.message).toBe("FIRST");
+  });
+  it("keeps sending what already-deployed firmware needs: a size of 1 or 2 and a position, plus auto_size for current firmware", async () => {
+    await patch({ enabled: true, message: "HI", size: 2 });
+    let cfg = await j(await h.deviceConfig(rq("GET", "/api/device/config", undefined, devH), deps));
+    expect(cfg.text).toMatchObject({ size: 2, position: "bottom", auto_size: false });
+    await patch({ size: 0 });
+    cfg = await j(await h.deviceConfig(rq("GET", "/api/device/config", undefined, devH), deps));
+    expect(cfg.text).toMatchObject({ size: 1, auto_size: true });
+  });
+  it("an old saved state that still has text.position loads without losing its settings", async () => {
+    await patch({ message: "KEEP ME" });
+    const f = join(dir, "state.json");
+    const raw = JSON.parse(readFileSync(f, "utf8"));
+    raw.settings.text.position = "bottom";
+    raw.settings.text.size = 1;
+    writeFileSync(f, JSON.stringify(raw));
+    const s2 = await new FileRepository(f).getSettings();
+    expect(s2.text.message).toBe("KEEP ME");
+    expect(s2.revision).toBe(raw.settings.revision);
+  });
+});
+
+describe("scenes: one atomic send of the whole previewed scene", () => {
+  const scene = (body: Record<string, unknown>) => h.postScene(rq("POST", "/api/scene", { request_id: "scene-" + Math.random().toString(36).slice(2, 12), ...body }, staffH), deps);
+  const look = { colors: { sheep_a: "#ffb34f", sheep_b: "#75caff" }, brightness_percent: 70, text: { enabled: true, message: "happy friday", color: "#ff729d", size: 0 } };
+  it("applies the look and creates the command together, tied to the new settings revision", async () => {
+    await heartbeat();
+    const r = await scene({ scene: look, play: { type: "play", reaction: "dance" } });
+    expect(r.status).toBe(201);
+    const d = await j(r);
+    expect(d.settings.revision).toBe(2);
+    expect(d.settings.text.message).toBe("HAPPY FRIDAY");
+    expect(d.command.settings_revision).toBe(2);
+    const cfg = await j(await h.deviceConfig(rq("GET", "/api/device/config", undefined, devH), deps));
+    expect(cfg.revision).toBe(2);
+    expect(cfg.text.message).toBe("HAPPY FRIDAY");
+    expect(cfg.colors.sheep_a).toBe("#FFB34F");
+    expect(cfg.command).toMatchObject({ id: d.command.id, reaction: "dance", requires_revision: 2 });
+  });
+  it("invalid input changes nothing at all: no revision, no history, no command", async () => {
+    const before = await j(await h.getSettings(rq("GET", "/api/settings"), deps));
+    for (const body of [
+      { scene: { text: { enabled: true, message: "NO <B>" } }, play: { type: "play", reaction: "wave" } },
+      { scene: { text: { message: "HELLO WORLD", size: 2 } }, play: { type: "play", reaction: "wave" } },
+      { scene: { colors: { sheep_a: "red" } }, play: { type: "play", reaction: "wave" } },
+      { scene: { events: { birthday: null } }, play: { type: "play", reaction: "wave" } },
+      { scene: look, play: { type: "play", reaction: "../x" } },
+      { scene: look, play: { type: "firmware" } },
+      { scene: look },
+      { play: { type: "idle" } },
+    ]) expect((await scene(body)).status, JSON.stringify(body)).toBe(422);
+    const after = await j(await h.getSettings(rq("GET", "/api/settings"), deps));
+    expect(after.settings.revision).toBe(before.settings.revision);
+    expect((await j(await h.getHistory(rq("GET", "/api/settings/history"), deps))).history).toHaveLength(0);
+    expect((await j(await h.getStatus(rq("GET", "/api/status"), deps))).last_command).toBeNull();
+  });
+  it("a disabled reaction is refused and the look is NOT applied either", async () => {
+    await h.patchSettings(rq("PATCH", "/api/settings", { patch: { events: { "gesture.wave": null }, reactions: { wave: { enabled: false } } } }, staffH), deps);
+    const rev = (await j(await h.getSettings(rq("GET", "/api/settings"), deps))).settings.revision;
+    const r = await scene({ scene: look, play: { type: "play", reaction: "wave" } });
+    expect(r.status).toBe(422);
+    expect((await j(await h.getSettings(rq("GET", "/api/settings"), deps))).settings.revision).toBe(rev);
+  });
+  it("sending the same scene again plays it again as a new command without bumping the revision", async () => {
+    await scene({ scene: look, play: { type: "play", reaction: "wave" } });
+    const second = await j(await scene({ scene: look, play: { type: "play", reaction: "wave" } }));
+    expect(second.settings.revision).toBe(2); // nothing changed, so no new revision
+    expect(second.command.settings_revision).toBe(2);
+  });
+  it("the same request id returns the same command and does not apply anything twice", async () => {
+    const a = await scene({ request_id: "scene-same-0001", scene: look, play: { type: "play", reaction: "wave" } });
+    const b = await scene({ request_id: "scene-same-0001", scene: { brightness_percent: 5 }, play: { type: "play", reaction: "wave" } });
+    expect(a.status).toBe(201);
+    expect(b.status).toBe(200);
+    const [ja, jb] = [await j(a), await j(b)];
+    expect(jb.command.id).toBe(ja.command.id);
+    expect(jb.settings.brightness_percent).toBe(70);
+  });
+  it("a stale expected_revision is a conflict and nothing is applied", async () => {
+    await scene({ scene: look, play: { type: "play", reaction: "wave" } });
+    const r = await scene({ expected_revision: 1, scene: { brightness_percent: 10 }, play: { type: "play", reaction: "wave" } });
+    expect(r.status).toBe(409);
+    expect((await j(r)).current.brightness_percent).toBe(70);
+  });
+  it("return to idle is one scene: the message is cleared and idle is commanded together", async () => {
+    await scene({ scene: look, play: { type: "play", reaction: "dance" } });
+    const r = await j(await scene({ scene: { text: { enabled: false } }, play: { type: "idle" } }));
+    expect(r.settings.text.enabled).toBe(false);
+    expect(r.command).toMatchObject({ type: "idle", reaction: "idle" });
+    const cfg = await j(await h.deviceConfig(rq("GET", "/api/device/config", undefined, devH), deps));
+    expect(cfg.text.enabled).toBe(false);
+    expect(cfg.command).toMatchObject({ type: "idle", requires_revision: r.settings.revision });
+  });
+  it("is acknowledged only by the display itself, and an offline display gets a warning and a short expiry", async () => {
+    const off = await j(await scene({ scene: look, play: { type: "play", reaction: "dance" } }));
+    expect(off.warning).toMatch(/offline/);
+    expect(Date.parse(off.command.expires_at) - Date.parse(off.command.issued_at)).toBe(30_000);
+    await heartbeat();
+    const on = await j(await scene({ scene: look, play: { type: "play", reaction: "dance" }, ttl_s: 120 }));
+    expect(on.display_state).toBe("pending");
+    await heartbeat({ last_command_id: on.command.id, config_revision: on.settings.revision, reaction: "dance", state: "playing" });
+    const st = await j(await h.getStatus(rq("GET", "/api/status"), deps));
+    expect(st.last_command.display_state).toBe("applied");
+    expect(st.device.config_in_sync).toBe(true);
+  });
+  it("needs a staff session and the CSRF header, and keeps the old endpoints working", async () => {
+    expect((await h.postScene(rq("POST", "/api/scene", { scene: look, play: { type: "idle" } }), deps)).status).toBe(403);
+    expect((await h.postCommand(rq("POST", "/api/commands", { type: "play", reaction: "wave" }, staffH), deps)).status).toBe(201);
+    expect((await h.patchSettings(rq("PATCH", "/api/settings", { patch: { brightness_percent: 50 } }, staffH), deps)).status).toBe(200);
   });
 });
 

@@ -1,5 +1,25 @@
 # FOOD / Two Little Sheep — implementation brief
 
+## AMENDMENT 2026-12-04 (owner): the display is a stacked 64 x 64 square
+
+Read this first. It supersedes everything below that assumes a horizontal 128 x 32 display, a habitat origin
+of 0 or 64, a reserved black half, or a text panel beside the sheep.
+
+- The two 64 x 32 panels are STACKED VERTICALLY: one continuous square canvas, 64 x 64, top panel logical
+  rows 0-31, bottom panel rows 32-63, both sharing columns 0-63. Centre of the canvas is about (32, 32).
+- Three sizes are never interchangeable: source animation frames 64 x 32 (never resized), logical canvas
+  64 x 64 (64 x 32 in the isolated single-panel test mode), hardware framebuffer 128 x 32 (the HUB75 driver's
+  two chained panels; far panel = columns 0-63, board panel = columns 64-127).
+- Logical pixels are mapped to the right panel first and each panel is rotated on its own if it is mounted
+  upside down; the canvas is never rotated as a whole. Placement lives in `firmware/layout.py` and is proven by
+  the marker test (runner stage 9), not assumed. See `docs/display-architecture.md`.
+- The sheep keep their pixels: each sheep's block is only shifted (never stretched) into diagonal quadrants,
+  and a text-aware layout moves them out of the way of a centred message (`firmware/habitat.py`, mirrored in
+  `web/src/lib/habitat.ts`). Text is one line, automatically sized, centred on the join, never covered.
+- Unchanged safety limits: 200-permille hard RGB cap, 281 distinct lit pixels for the sheep, the extra 120 for
+  text, the aggregate frame budget (now computed on the FINAL composed scene), blackout, offline fallback,
+  non-blocking network, streamed animation frames. They are software limits, not measured electrical limits.
+
 ## Role and objective
 Act as a senior creative technologist, embedded systems engineer and frontend developer. Build a working interactive reception installation for FOOD Arts & Technology, London, UK. The studio's wider brief describes a slightly enigmatic living sign inspired by L.A. Story, remote web control, validated content, offline playback and later an AI agent. This milestone is ONLY the character habitat and its separate web control room. Text, fonts, AI chat and automated camera/weather integrations are later work. Do not replace the approved sheep designs or expand the scope without approval.
 

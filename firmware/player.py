@@ -94,6 +94,8 @@ class Player:
         self.stat = stat
         self.rec = bytearray(RECORD_SIZE)
         self.frames = {}  # reaction id -> frame count, only for files that passed validation
+        self.layout_env = None  # movement envelopes from the manifest ("layout": a, b, shared per reaction)
+        self.have_rec = False  # self.rec holds a decoded frame that redraw() may show again
         self.labels = {}
         self.asset_version = None
         self.fault = None  # None, or a short reason: fallback frame is shown instead
@@ -120,6 +122,7 @@ class Player:
             if man.get("format_version") != 1 or man.get("record_size") != RECORD_SIZE:
                 raise ValueError("unsupported manifest")
             self.asset_version = man.get("asset_version")
+            self.layout_env = man.get("layout")
             for r in man["reactions"]:
                 rid = r["id"]
                 name = r["file"]
@@ -171,6 +174,26 @@ class Player:
         speed = max(SPEED_MIN, min(int(speed_permille), SPEED_MAX))
         cycles = max(1, min(int(cycles), MAX_CYCLES))
         self._start(reaction, speed, cycles, bool(hold))
+        return True
+
+    def sheep_envelopes(self):
+        """(envelope_a, envelope_b) as source rects, or (None, None) if the manifest has no layout data."""
+        e = self.layout_env
+        return (e.get("a"), e.get("b")) if e else (None, None)
+
+    def shared_envelope(self, reaction):
+        e = self.layout_env
+        return e["shared"].get(reaction) if e and reaction else None
+
+    def redraw(self):
+        """Draw the retained current frame again (layout moved, text appeared) without advancing the
+        animation or touching its timing. Returns True if something was drawn."""
+        if self.fault is not None:
+            self.rend.draw(fallback.RECORD)
+            return True
+        if not self.have_rec:
+            return False
+        self.rend.draw(self.rec)
         return True
 
     def stop(self):
@@ -278,6 +301,7 @@ class Player:
                 self._start(IDLE, SPEED_MAX, 1, True)
             self.next_due = None
             return self.tick() if self.fault is not None else False
+        self.have_rec = True
         self.rend.draw(self.rec)
         self.frame += 1
         self.drawn += 1

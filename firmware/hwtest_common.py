@@ -46,6 +46,14 @@ def stage_pixels(stage):
     raise ValueError("stage must be 1, 2, 3 or 4")
 
 
+# Square marker test (runner stage 9): LOGICAL canvas coordinates, mapped through firmware/layout.py. The four
+# corners show the canvas is the right way up and each panel is in the right place; the two dots either side
+# of the join (rows 31 and 32) on both edges show content crosses the boundary in the right order.
+# Expect, looking at the stack with the top panel above the bottom one: dots at the outer four corners,
+# and a pair of dots next to each other across the gap on the left edge and on the right edge.
+MARKER_POINTS = [(0, 0), (63, 0), (0, 63), (63, 63), (0, 31), (0, 32), (63, 31), (63, 32)]
+
+
 def stage_is_diagnostic(stage):
     return stage == 4
 

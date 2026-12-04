@@ -37,9 +37,9 @@ def make_i75(mode):
     return fake.Interstate75(display=name)
 
 
-def make_renderer(mode="single", origin=0, permille=power.DEFAULT_PERMILLE, colours=COLOURS):
+def make_renderer(mode="single", permille=power.DEFAULT_PERMILLE, colours=COLOURS, topology=(True, True, False)):
     i75 = make_i75(mode)
-    return renderer_mod.Renderer(i75, i75.display, mode, origin, permille, colours), i75
+    return renderer_mod.Renderer(i75, i75.display, mode, permille, colours, topology), i75
 
 
 def records(reaction_id):
@@ -49,72 +49,117 @@ def records(reaction_id):
     return [data[i:i + RECORD] for i in range(0, len(data), RECORD)]
 
 
-def reference_lit(rec, mode, origin, permille=power.DEFAULT_PERMILLE, colours=COLOURS):
+def reference_hw(rec, mode="single", permille=power.DEFAULT_PERMILLE, colours=COLOURS, topology=(True, True, False),
+                 off_a=None, off_b=None, extra=(0, 0), text=None, blackout=False):
+    """What the HARDWARE buffer must contain, from the independent reference renderer."""
     masks = (rec[2:258], rec[258:514], rec[514:770])
-    buf = rr.compose(masks, colours, permille, origin=origin, mode=mode)
-    return {(x, y): px for y, row in enumerate(buf) for x, px in enumerate(row) if px != BLACK}
+    logical = rr.compose_logical(masks, colours, permille, mode, off_a, off_b, extra, text, blackout)
+    hw = rr.to_hardware(logical, mode, top_is_far=topology[0], rotate_far=topology[1], rotate_board=topology[2]) if mode == "stacked" else logical
+    return {(x, y): px for y, row in enumerate(hw) for x, px in enumerate(row) if px != BLACK}
 
 
 def assert_snapshots_safe(tc, i75):
     for s in i75.snapshots:
         tc.assertEqual(s.fill, BLACK, "buffer must be cleared with a black pen")
         lit = s.lit()
-        tc.assertLessEqual(len(lit), power.MAX_LIT_PIXELS)
+        tc.assertLessEqual(len(lit), power.MAX_LIT_PIXELS + power.MAX_TEXT_PIXELS)
         for rgb in lit.values():
             tc.assertLessEqual(max(rgb), power.MAX_CHANNEL)
 
 
+ALL_IDS = [
+    "idle", "wake", "arrive", "weather_rain", "weather_sun", "weather_cloud", "celebrate", "birthday", "sleep",
+    "wave", "dance", "bored", "clap", "launch", "sunset", "christmas", "thought", "morph",
+]
+
+
 class RendererParity(unittest.TestCase):
-    def check_all_frames(self, mode, origin, permille=power.DEFAULT_PERMILLE):
-        with open(os.path.join(ASSETS, "manifest.json")) as fh:
-            ids = [r["id"] for r in json.load(fh)["reactions"]]
-        self.assertEqual(len(ids), 18)
-        rend, i75 = make_renderer(mode, origin, permille)
+    def check_all_frames(self, mode, permille=power.DEFAULT_PERMILLE, topology=(True, True, False)):
+        self.assertEqual(len(ALL_IDS), 18)
+        i75 = make_i75(mode)
+        rend = renderer_mod.Renderer(i75, i75.display, mode, permille, COLOURS, topology)
         n = 0
-        for rid in ids:
+        for rid in ALL_IDS:
             for rec in records(rid):
-                lit = rend.draw(rec)
-                snap = i75.snapshots[-1]
-                want = reference_lit(rec, mode, origin, permille)
-                self.assertEqual(snap.lit(), want, "%s frame %d" % (rid, n))
-                self.assertEqual(lit, len(want))
-                if mode == "chained":
-                    cols = {x for x, _ in snap.lit()}
-                    reserved = range(64, 128) if origin == 0 else range(0, 64)
-                    self.assertFalse(cols & set(reserved), "reserved half must stay black")
+                drawn = rend.draw(rec)
+                snap = i75.snapshots[-1].lit()
+                want = reference_hw(rec, mode, permille, COLOURS, topology)
+                self.assertEqual(snap, want, "%s frame %d" % (rid, n))
+                self.assertEqual(drawn, len(want))
                 n += 1
         self.assertEqual(n, 624)
         self.assertEqual(len(i75.snapshots), 624, "exactly one update per frame")
         assert_snapshots_safe(self, i75)
 
-    def test_all_624_frames_single_panel(self):
-        self.check_all_frames("single", 0)
+    def test_all_624_frames_on_the_stacked_square_match_the_reference(self):
+        self.check_all_frames("stacked")
 
-    def test_all_624_frames_single_panel_at_run_scale(self):
-        self.check_all_frames("single", 0, power.RUN_PERMILLE)
+    def test_all_624_frames_in_single_panel_mode_match_the_reference(self):
+        self.check_all_frames("single")
 
-    def test_all_624_frames_chained_origin_0(self):
-        self.check_all_frames("chained", 0)
+    def test_all_624_frames_at_the_run_scale(self):
+        self.check_all_frames("stacked", power.RUN_PERMILLE)
 
-    def test_all_624_frames_chained_origin_64(self):
-        self.check_all_frames("chained", 64)
+    def test_every_panel_arrangement_matches_the_reference(self):
+        for top_is_far in (True, False):
+            for rot_far in (True, False):
+                for rot_board in (True, False):
+                    i75 = make_i75("stacked")
+                    rend = renderer_mod.Renderer(i75, i75.display, "stacked", 200, COLOURS, (top_is_far, rot_far, rot_board))
+                    for rid, n in (("idle", 0), ("birthday", 5), ("dance", 9), ("weather_rain", 3)):
+                        rec = records(rid)[n]
+                        rend.draw(rec)
+                        self.assertEqual(i75.snapshots[-1].lit(), reference_hw(rec, "stacked", 200, COLOURS, (top_is_far, rot_far, rot_board)))
+
+    def test_moved_sheep_and_shifted_effects_match_the_reference(self):
+        cases = [((32, -2), (-32, 32), (0, 0)), ((32, -4), (-32, 36), (0, -6)), ((30, 3), (-30, 29), (2, 5)), ((32, 0), (-32, 32), (0, 7))]
+        for oa, ob, ex in cases:
+            i75 = make_i75("stacked")
+            rend = renderer_mod.Renderer(i75, i75.display, "stacked", 200, COLOURS)
+            rend.set_offsets(oa, ob, ex)
+            for rid, n in (("birthday", 5), ("weather_sun", 4), ("dance", 9), ("celebrate", 12)):
+                rec = records(rid)[n]
+                rend.draw(rec)
+                self.assertEqual(i75.snapshots[-1].lit(), reference_hw(rec, "stacked", 200, COLOURS, off_a=oa, off_b=ob, extra=ex), (oa, ob, ex, rid))
+
+    def test_text_over_a_scene_matches_the_reference_and_covers_nothing(self):
+        import textlayout
+        import habitat
+        for msg in ("HELLO WORLD", "HI", "HAPPY BIRTHDAY"):
+            pts = textlayout.layout(msg, 0, 64, 64)
+            box = habitat.text_box(pts, 64)
+            for rid, n in (("idle", 0), ("birthday", 5), ("weather_rain", 3), ("dance", 9)):
+                i75 = make_i75("stacked")
+                rend = renderer_mod.Renderer(i75, i75.display, "stacked", 200, COLOURS)
+                rend.set_text(pts, "#FFFFFF")
+                rend.set_text_visible(True)
+                rec = records(rid)[n]
+                rend.draw(rec)
+                want = reference_hw(rec, "stacked", 200, COLOURS, text=(pts, "#FFFFFF", box))
+                self.assertEqual(i75.snapshots[-1].lit(), want, (msg, rid))
+                tr = rr.scale_colour((255, 255, 255), 200)
+                painted = {p for p, c in i75.snapshots[-1].lit().items() if c == tr}
+                self.assertEqual(len(painted), len(pts))  # every text pixel is there, none was covered
+
+    def test_text_that_is_not_visible_yet_does_not_suppress_or_draw_anything(self):
+        import textlayout
+        i75 = make_i75("stacked")
+        rend = renderer_mod.Renderer(i75, i75.display, "stacked", 200, COLOURS)
+        rend.set_text(textlayout.layout("HELLO WORLD"), "#FFFFFF")  # set but not shown
+        rec = records("idle")[0]
+        rend.draw(rec)
+        self.assertEqual(i75.snapshots[-1].lit(), reference_hw(rec, "stacked", 200, COLOURS))
 
     def test_layer_overwrite_order_a_then_b_then_effects(self):
-        rend, i75 = make_renderer("single")
+        i75 = make_i75("single")
+        rend = renderer_mod.Renderer(i75, i75.display, "single", 100, COLOURS)
         rec = bytearray(RECORD)
         rec[0] = 150
-        rec[2] |= 0x80  # A at (0,0)
-        rec[2 + 1] |= 0x80  # A at (8,0)
-        rec[258] |= 0x80 | 0x40  # B at (0,0) and (1,0)
-        rec[514] |= 0x80 | 0x20  # effects at (0,0) and (2,0)
+        rec[2] |= 0x80      # sheep A (0,0)
+        rec[258] |= 0x80    # sheep B (0,0) as well: single mode shares the origin, B drawn over A
         rend.draw(bytes(rec))
-        lit = i75.snapshots[-1].lit()
         a, b, fx = rend.rgbs
-        self.assertEqual(lit[(0, 0)], fx)  # all three: effects wins
-        self.assertEqual(lit[(1, 0)], b)
-        self.assertEqual(lit[(2, 0)], fx)
-        self.assertEqual(lit[(8, 0)], a)
-        self.assertEqual(len(lit), 4)
+        self.assertEqual(i75.snapshots[-1].lit(), {(0, 0): b})
 
     def test_scale_is_hard_clamped_even_if_asked_for_more(self):
         rend, i75 = make_renderer("single", permille=1000)
@@ -124,33 +169,48 @@ class RendererParity(unittest.TestCase):
             self.assertLessEqual(max(rgb), power.MAX_CHANNEL)
         self.assertLessEqual(power.RUN_PERMILLE, power.HARD_MAX_PERMILLE)
 
-    def test_constructor_rejects_bad_geometry(self):
+    def test_the_three_sizes_and_geometry_are_validated(self):
         i75 = make_i75("single")
         with self.assertRaises(ValueError):
-            renderer_mod.Renderer(i75, i75.display, "single", 64)
+            renderer_mod.Renderer(i75, i75.display, "stacked")   # 64-wide display
+        i75c = make_i75("stacked")
         with self.assertRaises(ValueError):
-            renderer_mod.Renderer(i75, i75.display, "chained", 0)  # 64-wide display
-        i75c = make_i75("chained")
+            renderer_mod.Renderer(i75c, i75c.display, "single")  # 128-wide display
         with self.assertRaises(ValueError):
-            renderer_mod.Renderer(i75c, i75c.display, "chained", 32)
-        with self.assertRaises(ValueError):
-            renderer_mod.Renderer(i75c, i75c.display, "single", 0)  # 128-wide display
-        with self.assertRaises(ValueError):
-            renderer_mod.Renderer(i75c, i75c.display, "weird", 0)
-
-
-class SharedLimits(unittest.TestCase):
-    def test_player_constants_agree_with_shared_limits(self):
-        lim = rr.LIMITS
-        self.assertEqual(player_mod.SPEED_MIN, int(lim["speed"]["min"] * 1000))
-        self.assertEqual(player_mod.SPEED_MAX, int(lim["speed"]["max"] * 1000))
-        self.assertEqual(player_mod.MAX_CYCLES, lim["cycles"]["max"])
-        self.assertEqual(player_mod.MAX_HOLD_MS, lim["hold_max_seconds"] * 1000)
-        self.assertEqual(lim["cycles"]["min"], 1)
+            renderer_mod.Renderer(i75c, i75c.display, "chained")
+        r = renderer_mod.Renderer(i75c, i75c.display, "stacked")
+        self.assertEqual((renderer_mod.ASSET_W, renderer_mod.ASSET_H, r.canvas_h), (64, 32, 64))
+        self.assertEqual(renderer_mod.Renderer(i75, i75.display, "single").canvas_h, 32)
 
 
 class RendererLimits(unittest.TestCase):
-    def test_frame_over_281_distinct_pixels_is_replaced_by_black(self):
+    def test_marker_points_land_where_the_topology_says_on_the_hardware_buffer(self):
+        import hwtest_common as hw
+        i75 = make_i75("stacked")
+        rend = renderer_mod.Renderer(i75, i75.display, "stacked", 100)
+        self.assertEqual(rend.draw_points(hw.MARKER_POINTS), 0)  # reports sheep pixels; markers use the text colour
+        lit = set(i75.snapshots[-1].lit())
+        want = {rr.logical_to_hardware(x, y) for x, y in hw.MARKER_POINTS}
+        self.assertEqual(lit, want)
+        self.assertEqual(len(lit), 8)
+        self.assertEqual(want, {(63, 31), (0, 31), (64, 31), (127, 31), (63, 0), (64, 0), (0, 0), (127, 0)})
+
+    def test_pixel_counts_are_taken_on_the_final_scene_after_shifting(self):
+        # In the SOURCE frame a sheep A pixel and a shared-effect pixel overlap at (31,5), so the source union
+        # is 2 pixels. After the shifts the effect sits at the centre and the sheep in the corner: 3 pixels.
+        i75 = make_i75("stacked")
+        rend = renderer_mod.Renderer(i75, i75.display, "stacked", 200)
+        rec = bytearray(RECORD)
+        rec[0] = 150
+        rec[2 + 5 * 8 + 3] |= 0x01    # sheep A source (31, 5)
+        rec[514 + 5 * 8 + 3] |= 0x01  # effect source (31, 5)
+        rec[514 + 5 * 8 + 4] |= 0x80  # effect source (32, 5): one shape across the midline, so shared
+        self.assertEqual(rr.unique_lit_count(bytes(rec[2:258]), bytes(rec[258:514]), bytes(rec[514:770])), 2)
+        self.assertEqual(rend.draw(bytes(rec)), 3)
+        self.assertEqual(rend.last_lit, 3)
+        self.assertEqual(i75.snapshots[-1].lit(), reference_hw(bytes(rec), "stacked", 200, ("#F0F5F1",) * 3))
+
+    def test_a_final_scene_over_281_pixels_becomes_a_black_frame(self):
         rend, i75 = make_renderer("single")
         rec = bytearray(RECORD)
         rec[0] = 150
@@ -163,32 +223,35 @@ class RendererLimits(unittest.TestCase):
     def test_exactly_281_pixels_is_allowed(self):
         rend, i75 = make_renderer("single")
         rec = bytearray(RECORD)
-        for i in range(35):  # 280 pixels
-            rec[2 + i] = 0xFF
-        rec[2 + 35] = 0x80  # 281st
-        self.assertEqual(rend.draw(bytes(rec)), 281)
-
-    def test_overlapping_layers_count_distinct_pixels_once(self):
-        rend, i75 = make_renderer("single")
-        rec = bytearray(RECORD)
         for i in range(35):
             rec[2 + i] = 0xFF
-            rec[258 + i] = 0xFF  # same 280 pixels again in B
-        rec[514] = 0xFF  # inside the same region
-        self.assertEqual(rend.draw(bytes(rec)), 280)
+        rec[2 + 35] = 0x80
+        self.assertEqual(rend.draw(bytes(rec)), 281)
 
-    def test_frame_budget_blanks_the_frame(self):
-        rend, i75 = make_renderer("single")
+    def test_the_frame_budget_blanks_the_frame_and_covers_text_too(self):
+        import textlayout
+        rend, i75 = make_renderer("stacked", permille=200)
         rend.frame_budget = 10
         self.assertEqual(rend.draw(records("idle")[0]), 0)
         self.assertEqual(i75.snapshots[-1].lit(), {})
         self.assertEqual(rend.rejected, 1)
+        rend.frame_budget = power.FRAME_BUDGET
+        rend.set_text(textlayout.layout("HELLO WORLD"), "#FFFFFF")
+        rend.set_text_visible(True)
+        full = power.FRAME_BUDGET
+        rend.frame_budget = full
+        self.assertGreater(rend.draw(records("birthday")[5]), 0)
+        self.assertLessEqual(rend.last_cost, power.FRAME_BUDGET)
+        self.assertEqual(rend.last_text, 90)
 
     def test_default_budget_equals_product_of_other_limits(self):
-        self.assertEqual(power.FRAME_BUDGET, power.MAX_LIT_PIXELS * 3 * power.MAX_CHANNEL)
+        self.assertEqual(power.FRAME_BUDGET, (power.MAX_LIT_PIXELS + power.MAX_TEXT_PIXELS) * 3 * power.MAX_CHANNEL)
 
-    def test_blackout_draws_black_every_time(self):
-        rend, i75 = make_renderer("chained", 64)
+    def test_blackout_draws_black_every_time_text_included(self):
+        import textlayout
+        rend, i75 = make_renderer("stacked")
+        rend.set_text(textlayout.layout("HI"), "#FFFFFF")
+        rend.set_text_visible(True)
         rend.set_blackout(True)
         for rec in records("birthday"):
             rend.draw(rec)
@@ -205,9 +268,37 @@ class RendererLimits(unittest.TestCase):
     def test_update_signature_fallback(self):
         fake, _ = fake_board.make_module(update_needs_arg=True)
         i75 = fake.Interstate75(display="DISPLAY_INTERSTATE75_64X32")
-        rend = renderer_mod.Renderer(i75, i75.display, "single", 0)
+        rend = renderer_mod.Renderer(i75, i75.display, "single")
         rend.draw(records("idle")[0])
         self.assertEqual(len(i75.snapshots), 1)
+
+    def test_text_pixel_cap_and_brightness_follow(self):
+        rend, i75 = make_renderer("stacked", permille=200)
+        with self.assertRaises(ValueError):
+            rend.set_text([(x, y) for x in range(40) for y in range(4)])  # 160 pixels
+        rend.set_text([(5, 5)], "#FFFFFF")
+        rend.set_text_visible(True)
+        rend.set_colours(("#FFFFFF",) * 3, 100)
+        rend.draw(records("idle")[0])
+        self.assertEqual(i75.snapshots[-1].lit()[rr.logical_to_hardware(5, 5)], (26, 26, 26))
+
+
+class SharedLimits(unittest.TestCase):
+    def test_player_constants_agree_with_shared_limits(self):
+        lim = rr.LIMITS
+        self.assertEqual(player_mod.SPEED_MIN, int(lim["speed"]["min"] * 1000))
+        self.assertEqual(player_mod.SPEED_MAX, int(lim["speed"]["max"] * 1000))
+        self.assertEqual(player_mod.MAX_CYCLES, lim["cycles"]["max"])
+        self.assertEqual(player_mod.MAX_HOLD_MS, lim["hold_max_seconds"] * 1000)
+        self.assertEqual(lim["cycles"]["min"], 1)
+
+    def test_layout_constants_agree_with_shared_limits(self):
+        import habitat
+        lim = rr.LIMITS["layout"]
+        self.assertEqual((habitat.PAD, habitat.HOP, habitat.REDRAW_MS), (lim["text_padding"], lim["hop_px"], lim["redraw_ms"]))
+        self.assertEqual(habitat.HOME["stacked"], (tuple(lim["home"]["a"]), tuple(lim["home"]["b"])))
+        self.assertEqual(habitat.MIDLINE, lim["midline_x"])
+        self.assertEqual((habitat.DUR_MIN, habitat.DUR_MAX, habitat.DUR_PER_PX), (lim["transition_ms"]["min"], lim["transition_ms"]["max"], lim["transition_ms"]["per_pixel"]))
 
 
 class FakeTime:
@@ -436,7 +527,7 @@ class PlayerFaults(PlayerBase):
         shutil.rmtree(self.tmp)
 
     def expected_fallback(self):
-        return reference_lit(fallback.RECORD, "single", 0)
+        return reference_hw(fallback.RECORD, "single")
 
     def test_fallback_is_idle_record_zero_byte_for_byte(self):
         self.assertEqual(fallback.RECORD, records("idle")[0])

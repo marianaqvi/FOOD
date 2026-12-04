@@ -2,11 +2,15 @@
 """Copy the firmware to the Interstate 75 W over USB (raw REPL). Never flashes firmware, never
 formats, never deletes anything except /autostart when asked.
 
-BEFORE RUNNING: board attached to the Mac by USB, adapter NOT connected, and BOTH PANELS' POWER
-PLUGS UNPLUGGED (the panels draw through the board's terminals; never Mac and panels together).
+BEFORE RUNNING, choose ONE and say so with the matching flag:
+  --i-have-unplugged-panel-power   board on the Mac by USB, adapter NOT connected, panel power plugs OUT
+                                   (the safe default: the panels draw through the board's terminals)
+  --panels-on-mac-power-ok         the owner's explicit decision (2026-12-04) to run the panels from the
+                                   Mac's USB-C port: board on the Mac, panels plugged in, screens black
+                                   during the copy. Never combine either mode with the wall adapter.
 
-    python3 scripts/deploy_board.py --i-have-unplugged-panel-power [--secrets] [--autostart on|off]
-                                    [--expect /main.py=de8d27aaf225 ...]
+    python3 scripts/deploy_board.py (--i-have-unplugged-panel-power | --panels-on-mac-power-ok)
+                                    [--secrets] [--autostart on|off] [--expect /main.py=de8d27aaf225 ...]
 
 Safety rules it enforces:
   * a file that already exists on the board is overwritten ONLY if its SHA-256 matches either the
@@ -30,7 +34,8 @@ FW = os.path.join(ROOT, "firmware")
 CODE = [
     ("/power.py", "power.py"), ("/hwtest_common.py", "hwtest_common.py"), ("/renderer.py", "renderer.py"), ("/player.py", "player.py"),
     ("/fallback.py", "fallback.py"), ("/isotime.py", "isotime.py"), ("/config_store.py", "config_store.py"),
-    ("/network_client.py", "network_client.py"), ("/app.py", "app.py"), ("/main.py", os.path.join("tools", "stage_runner_main.py")),
+    ("/network_client.py", "network_client.py"), ("/app.py", "app.py"), ("/habitat.py", "habitat.py"), ("/layout.py", "layout.py"), ("/textlayout.py", "textlayout.py"), ("/fontdata.py", "fontdata.py"),
+    ("/main.py", os.path.join("tools", "stage_runner_main.py")),
 ]
 SHA = "import hashlib, binascii\nprint(binascii.hexlify(hashlib.sha256(open(%r,'rb').read()).digest()).decode())"
 MANIFEST = "/deploy_manifest.json"
@@ -38,7 +43,9 @@ MANIFEST = "/deploy_manifest.json"
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--i-have-unplugged-panel-power", action="store_true", required=True)
+    mode = ap.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--i-have-unplugged-panel-power", action="store_true")
+    mode.add_argument("--panels-on-mac-power-ok", action="store_true", help="owner-approved: panels powered from this Mac's USB-C port")
     ap.add_argument("--secrets", action="store_true", help="also upload firmware/secrets.py as /secrets.py")
     ap.add_argument("--autostart", choices=("on", "off"))
     ap.add_argument("--expect", action="append", default=[], help="/path=hash-prefix of an earlier install you vouch for")

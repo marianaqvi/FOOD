@@ -1,6 +1,6 @@
 # FOOD / Two Little Sheep
 
-Reception character habitat for FOOD Arts & Technology: two sheep on a 64 x 32 LED habitat (left panel of a 128 x 32 HUB75 pair, right panel reserved and always black), driven by an Interstate 75 W (RP2350, MicroPython), plus a separate web control room. Scope of this milestone: characters and control room only. No text, fonts, AI chat, camera or weather integrations yet.
+Reception character habitat for FOOD Arts & Technology: two sheep living on a 64 x 64 square LED canvas (two 64 x 32 HUB75 panels stacked vertically), driven by an Interstate 75 W (RP2350, MicroPython), plus a separate web control room. See `docs/display-architecture.md` (this replaces the earlier 128 x 32 description). Scope of this milestone: characters and control room only. No text, fonts, AI chat, camera or weather integrations yet.
 
 Full brief: `CLAUDE.md`. Studio brief: `reference/reception-display-brief.pdf`.
 
@@ -11,7 +11,7 @@ Full brief: `CLAUDE.md`. Studio brief: `reference/reception-display-brief.pdf`.
 | 1. Asset pipeline, tests, CPU reference renderer, docs | done (software only) |
 | 1. Next.js canvas preview | built in `web/`; typecheck, 5 parity tests and production build pass; checked by eye in the browser pane with `next start` and `npm run dev` (see docs/test-log.md) |
 | 2. Hardware proof | scripts and step-by-step guide written and tested against a fake board only (`docs/hardware-proof.md`); stages 1 and 2 passed on a real panel; two panels together on the one adapter collapse the board's power (see docs/test-log.md); **single-panel mode is the interim plan**. Renderer, player and clip stages 5-6 are written and host-tested (116 tests) but **not yet installed or run on the board** |
-| 3. Web control room and mock API | built in `web/` (UI, settings with history and undo, commands with acks, mock mode, device simulator); 66 web tests plus a manual browser pass; see `docs/api.md` |
+| 3. Web control room and mock API (rebuilt 2026-12-04 as a simple creative tool: square preview, animation picker, message, one Send to display; advanced settings folded away) | built in `web/` (UI, settings with history and undo, commands with acks, mock mode, device simulator); 66 web tests plus a manual browser pass; see `docs/api.md` |
 | 4. Firmware link to the backend | firmware written and host-tested (173 tests plus an end-to-end run against the real server); deploy tooling ready; **not yet run on the board** (`docs/hardware-proof.md` Part F) |
 | 5. Production | not started |
 
@@ -26,7 +26,9 @@ shared/limits.json                        versioned limits and defaults
 firmware/assets/                          generated .bin files + manifest.json (480,480 bytes)
 firmware/power.py                         hard limits on the device (RGB clamp, lit-pixel cap)
 firmware/hwtest_common.py                 strict helpers for the sparse hardware tests
-firmware/renderer.py                      composes a packed frame into the display (clip, origin, clamps, caps)
+firmware/renderer.py                      composes a frame on the 64x64 logical canvas, maps it to the hardware buffer (clamps, caps on the final scene)
+firmware/habitat.py                       text-aware layout: sheep make room for a centred message (mirrored in web/src/lib/habitat.ts)
+docs/display-architecture.md              the three sizes, the panel mapping, the layout engine
 firmware/player.py                        non-blocking streaming player with fallback (one frame in RAM)
 firmware/network_client.py                non-blocking HTTP, Wi-Fi manager, poll/heartbeat scheduler with backoff
 firmware/config_store.py                  strict config validation, atomic last-known-good cache
@@ -54,7 +56,7 @@ Run from the repo root with standard CPython 3.8+ (no extra packages):
 ```bash
 python3 scripts/pack_assets.py          # validate source and write firmware/assets/
 python3 scripts/pack_assets.py --check  # fail if firmware/assets/ is stale
-python3 -m unittest discover -s tests   # 173 tests
+python3 -m unittest discover -s tests   # 226 tests
 ```
 
 ## Binary format

@@ -163,6 +163,58 @@ export class FileRepository implements Repository {
     });
   }
 
+  applyScene(patch: SettingsPatch, input: Omit<NewCommand, "settings_revision">, ctx: { actor: string; now: number; expectedRevision?: number }) {
+    return this.run((): Ok<{ settings: Settings; command: Command; replayed: boolean }> | Fail => {
+      if (input.request_id) {
+        const existing = this.state.commands.find((c) => c.request_id === input.request_id);
+        if (existing) return { ok: true, value: { settings: JSON.parse(JSON.stringify(this.state.settings)), command: { ...existing }, replayed: true } };
+      }
+      const cur = this.state.settings;
+      if (ctx.expectedRevision !== undefined && ctx.expectedRevision !== cur.revision) {
+        return { ok: false, code: "conflict", errors: [`settings changed (now revision ${cur.revision}, you edited ${ctx.expectedRevision})`], current: cur };
+      }
+      const applied = applyPatch(cur, patch);
+      if (!applied.ok) return { ok: false, code: "invalid", errors: applied.errors };
+      const next = applied.value;
+      if (input.reaction && input.type === "play" && !next.reactions[input.reaction].enabled) {
+        return { ok: false, code: "invalid", errors: [`${input.reaction} is disabled in settings`] };
+      }
+      const changed = JSON.stringify(editable(next)) !== JSON.stringify(editable(cur));
+      if (changed) {
+        next.revision = cur.revision + 1;
+        next.updated_at = iso(ctx.now);
+        this.record({ revision: next.revision, at: next.updated_at, actor: ctx.actor, kind: "settings", summary: "scene: " + summarize(patch), undone: false, before: editable(cur) });
+        this.state.settings = next;
+      }
+      const settings = this.state.settings;
+      for (const c of this.state.commands) if ((c.status === "queued" || c.status === "delivered") && (c.type === "play" || c.type === "idle")) c.status = "superseded";
+      const command: Command = {
+        id: randomUUID(),
+        type: input.type,
+        reaction: input.reaction,
+        speed: input.speed,
+        cycles: input.cycles,
+        hold: input.hold,
+        issued_at: iso(ctx.now),
+        expires_at: iso(ctx.now + input.ttl_s * 1000),
+        issued_by: input.actor,
+        source: input.source,
+        event: input.event,
+        request_id: input.request_id,
+        status: "queued",
+        delivered_at: null,
+        applied_at: null,
+        offline_at_issue: input.offline,
+        applies_revision: null,
+        settings_revision: settings.revision,
+      };
+      this.state.commands.push(command);
+      if (this.state.commands.length > MAX_COMMANDS) this.state.commands.splice(0, this.state.commands.length - MAX_COMMANDS);
+      this.persist(); // settings, history and command are written together in one atomic file replace
+      return { ok: true, value: { settings: JSON.parse(JSON.stringify(settings)), command: { ...command }, replayed: false } };
+    });
+  }
+
   private record(h: HistoryRecord) {
     this.state.history.push(h);
     if (this.state.history.length > MAX_HISTORY) this.state.history.splice(0, this.state.history.length - MAX_HISTORY);
@@ -205,6 +257,7 @@ export class FileRepository implements Repository {
         applied_at: null,
         offline_at_issue: input.offline,
         applies_revision: input.applies_revision,
+        settings_revision: input.settings_revision ?? null,
       };
       this.state.commands.push(command);
       if (this.state.commands.length > MAX_COMMANDS) this.state.commands.splice(0, this.state.commands.length - MAX_COMMANDS);
@@ -237,7 +290,7 @@ export class FileRepository implements Repository {
       }
       if (write) this.persist();
       if (!found) return null;
-      return { id: found.id, type: found.type as "play" | "idle", reaction: found.reaction, speed: found.speed, cycles: found.cycles, hold: found.hold, expires_at: found.expires_at };
+      return { id: found.id, type: found.type as "play" | "idle", reaction: found.reaction, speed: found.speed, cycles: found.cycles, hold: found.hold, expires_at: found.expires_at, requires_revision: found.settings_revision };
     });
   }
 

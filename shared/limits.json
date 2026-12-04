@@ -1,18 +1,6 @@
 {
   "schema_version": 1,
   "_note": "Single source of truth for limits shared by the packer, tests, web validator and firmware. Firmware keeps its own copy of the hard limits in firmware/power.py; tests assert the two agree. These numbers are conservative software limits, NOT measured electrical limits.",
-  "habitat": {
-    "width": 64,
-    "height": 32
-  },
-  "chained_display": {
-    "width": 128,
-    "height": 32
-  },
-  "allowed_habitat_origins": [
-    0,
-    64
-  ],
   "max_lit_habitat_pixels": 281,
   "frame_ms": 150,
   "rgb_scale": {
@@ -90,5 +78,54 @@
     "birthday",
     "gesture.wave",
     "schedule.sunset"
-  ]
+  ],
+  "max_text_pixels": 120,
+  "text": {
+    "max_chars": 24,
+    "sizes": [
+      1,
+      2
+    ],
+    "auto_size": 0
+  },
+  "asset": {
+    "width": 64,
+    "height": 32,
+    "note": "size of every source animation frame and mask; never resized"
+  },
+  "panel": {
+    "width": 64,
+    "height": 32
+  },
+  "logical_display": {
+    "width": 64,
+    "height": 64,
+    "note": "the square creative canvas: two 64x32 panels stacked vertically, top panel rows 0-31, bottom panel rows 32-63"
+  },
+  "hardware_framebuffer": {
+    "width": 128,
+    "height": 32,
+    "note": "what the HUB75 driver exposes for two chained panels; a firmware detail, never used for creative coordinates"
+  },
+  "layout": {
+    "midline_x": 32,
+    "home": {
+      "a": [
+        32,
+        0
+      ],
+      "b": [
+        -32,
+        32
+      ]
+    },
+    "text_padding": 3,
+    "hop_px": 2,
+    "transition_ms": {
+      "min": 250,
+      "max": 700,
+      "per_pixel": 60
+    },
+    "redraw_ms": 50
+  }
 }

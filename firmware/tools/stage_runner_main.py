@@ -21,8 +21,11 @@
 #   stage 5: ANIMATION CLIP: the real idle animation, 30 s, through firmware/player.py and
 #            firmware/renderer.py at power.RUN_PERMILLE (up to 281 lit pixels per frame)
 #   stage 6: ANIMATION CLIP: sleep once, then morph once, then idle, about 20 s in total
-#            Stages 5 and 6 need ONE panel (variants 1-4), the animation files in /assets,
-#            and refuse to run otherwise. Any button aborts and blanks the panel.
+#   stage 8: TEXT DEMO: "HELLO WORLD" on one line across the centre of the square for 30 s (90 lit pixels).
+#   stage 9: SQUARE MARKER TEST: 8 dim dots on the logical canvas (4 corners and the two rows either side of
+#            the join, on both edges) to check which panel is the top half and how each is turned. Needs the two-panel layout; any button aborts.
+#            Stages 5 and 6 need the animation files in /assets and, in chained variants (5-8), /layout.py;
+#            they refuse to run otherwise. Any button aborts and blanks the panel.
 #   stage 7: NETWORK APP, supervised: Wi-Fi, polls the control room, plays what it sends (needs
 #            /secrets.py, never in Git). Runs until you press any button, then blanks.
 #
@@ -55,7 +58,9 @@ RUN_HOLD_MS = 1000
 POLL_MS = 20
 TAP_MAX_MS = 1000
 VARIANT_HOLD_MS = 3000
-STAGES = 7
+STAGES = 9
+MARKER_MS = 15000
+TEXT_MS = 30000
 ASSETS_DIR = "/assets"
 REPORT_FILE = "/last_run.txt"  # last clip run summary, so it can be read later without the Mac attached
 AUTOSTART_FILE = "/autostart"
@@ -83,13 +88,30 @@ class Abort(Exception):
 
 
 APP_BUILDER = None  # tests install a builder here; on the board the default imports /secrets.py
+LAYOUT_LOADER = None  # tests install a loader here; on the board /layout.py is imported
 
 
-def _default_builder(i75, gfx, log):
+def layout_for(variant):
+    """(mode, topology) for a display variant. Single-panel variants (1-4) use a 64 x 32 canvas.
+    Chained variants (5-8) are the stacked 64 x 64 square and need /layout.py (which panel is on top and
+    which panels are mounted upside down). topology = (top_is_far, rotate_far, rotate_board)."""
+    mode = hw.variant_parts(variant)[0]
+    if mode == "single":
+        return ("single", (True, True, False))
+    try:
+        lay = LAYOUT_LOADER() if LAYOUT_LOADER else __import__("layout")
+    except ImportError:
+        raise ValueError("chained variants need /layout.py (panel placement not chosen yet)")
+    if lay.MODE != "stacked":
+        raise ValueError("/layout.py is not a stacked layout")
+    return ("stacked", (lay.TOP_PANEL == "far", bool(lay.ROTATE_FAR_PANEL), bool(lay.ROTATE_BOARD_PANEL)))
+
+
+def _default_builder(i75, gfx, log, lay=("single", (True, True, False))):
     import app as app_mod
     import secrets  # /secrets.py on the board, created by scripts/make_secrets.py, never committed
 
-    return app_mod.build(i75, gfx, secrets, "single", 0, ASSETS_DIR, log)
+    return app_mod.build(i75, gfx, secrets, lay, ASSETS_DIR, log)
 
 
 def _ms():
@@ -219,8 +241,10 @@ class Runner:
     def run_clip(self):
         """Stages 5 and 6: play real animation frames for a bounded time, through the player."""
         self.armed_at = None
-        if hw.variant_parts(self.variant)[0] != "single":
-            return self._refuse("animation clips run in single-panel variants 1-4 only (habitat origin not chosen yet)")
+        try:
+            lay = layout_for(self.variant)
+        except ValueError as e:
+            return self._refuse("%s" % (e,))
         try:
             import player
             import power
@@ -229,9 +253,9 @@ class Runner:
             return self._refuse("animation modules missing (%r)" % (e,))
         free0 = gc.mem_free() if gc is not None and hasattr(gc, "mem_free") else None
         try:
-            rend = renderer.Renderer(self.i75, self.gfx, "single", 0, power.RUN_PERMILLE)
+            rend = renderer.Renderer(self.i75, self.gfx, lay[0], power.RUN_PERMILLE, topology=lay[1])
         except ValueError as e:
-            return self._refuse("display does not match single-panel mode (%s)" % (e,))
+            return self._refuse("display does not match the layout (%s)" % (e,))
         clock = player.Clock() if hasattr(time, "ticks_ms") else player.Clock(self.now)
         p = player.Player(rend, ASSETS_DIR, clock=clock, log=self.log)
         if not p.load(verify_crc=True) or p.fault is not None:
@@ -292,11 +316,13 @@ class Runner:
     def run_network_stage(self):
         """Stage 7: the networked app, supervised. Any button stops it."""
         self.armed_at = None
-        if hw.variant_parts(self.variant)[0] != "single":
-            return self._refuse("the network app runs in single-panel variants 1-4 only (habitat origin not chosen yet)")
+        try:
+            lay = layout_for(self.variant)
+        except ValueError as e:
+            return self._refuse("%s" % (e,))
         try:
             builder = APP_BUILDER or _default_builder
-            application = builder(self.i75, self.gfx, self.log)
+            application = builder(self.i75, self.gfx, self.log, lay)
         except Exception as e:
             return self._refuse("cannot start the network app (%r); is /secrets.py installed?" % (e,))
         application.led = lambda rgb: self.i75.set_led(rgb[0], rgb[1], rgb[2])  # LED: blue no Wi-Fi, amber no server, green connected
@@ -316,7 +342,95 @@ class Runner:
         self._disarm()
         self.need_release = True
 
+    def run_text(self):
+        """Stage 8: Hello World across both panels, bounded and abortable."""
+        self.armed_at = None
+        try:
+            lay = layout_for(self.variant)
+        except ValueError as e:
+            return self._refuse("%s" % (e,))
+        if lay[0] != "stacked":
+            return self._refuse("the text demo needs the two-panel square display (variants 5-8)")
+        try:
+            import power
+            import renderer
+            import textlayout
+            rend = renderer.Renderer(self.i75, self.gfx, lay[0], power.RUN_PERMILLE, topology=lay[1])
+            pts = textlayout.layout("HELLO WORLD", 0, 64, rend.canvas_h)
+        except Exception as e:
+            return self._refuse("cannot start the text demo (%r)" % (e,))
+        self.led(WHITE)
+        self.log("runner: RUN text demo, %d pixels, %d ms max" % (len(pts), TEXT_MS))
+        report = ["runner: text demo, %d pixels, variant %d, scale %d permille" % (len(pts), self.variant, rend.permille)]
+        start = self.now()
+        try:
+            n = rend.draw_points(pts)
+            report.append("runner: drew %d pixels, rejected=%d" % (n, rend.rejected))
+            while _diff(self.now(), start) < TEXT_MS:
+                self.sleep_ms(20)
+                a, b = self._pressed()
+                if a or b:
+                    raise Abort()
+            report.append("runner: text demo done")
+        except Abort:
+            report.append("runner: ABORTED by button")
+        finally:
+            try:
+                rend.blank()
+            except Exception:
+                pass
+        for line in report:
+            self.log(line)
+        self._save_report(report)
+        self._disarm()
+        self.need_release = True
+
+    def run_markers(self):
+        """Stage 9: sparse corner and join markers on the LOGICAL canvas, mapped through the layout."""
+        self.armed_at = None
+        try:
+            lay = layout_for(self.variant)
+        except ValueError as e:
+            return self._refuse("%s" % (e,))
+        if lay[0] != "stacked":
+            return self._refuse("the square marker test needs the two-panel display (variants 5-8)")
+        try:
+            import power
+            import renderer
+            rend = renderer.Renderer(self.i75, self.gfx, lay[0], power.DEFAULT_PERMILLE, topology=lay[1])
+        except Exception as e:
+            return self._refuse("cannot start the marker test (%r)" % (e,))
+        self.led(WHITE)
+        self.log("runner: RUN square marker test, %d dots, %d ms" % (len(hw.MARKER_POINTS), MARKER_MS))
+        report = ["runner: square marker test, topology top_is_far=%s rotate_far=%s rotate_board=%s" % lay[1]]
+        start = self.now()
+        try:
+            n = rend.draw_points(hw.MARKER_POINTS)
+            report.append("runner: drew %d dots, rejected=%d" % (n, rend.rejected))
+            while _diff(self.now(), start) < MARKER_MS:
+                self.sleep_ms(20)
+                a, b = self._pressed()
+                if a or b:
+                    raise Abort()
+            report.append("runner: marker test done")
+        except Abort:
+            report.append("runner: ABORTED by button")
+        finally:
+            try:
+                rend.blank()
+            except Exception:
+                pass
+        for line in report:
+            self.log(line)
+        self._save_report(report)
+        self._disarm()
+        self.need_release = True
+
     def run_stage(self):
+        if self.stage == 9:
+            return self.run_markers()
+        if self.stage == 8:
+            return self.run_text()
         if self.stage == 7:
             return self.run_network_stage()
         if self.stage >= 5:
@@ -386,11 +500,13 @@ def run_unattended(i75, gfx, variant, sw_a, sw_b, log=print, now=None, sleep_ms=
     now = now or _ms
     sleep_ms = sleep_ms or _sleep_ms
     reset = reset or _reset
-    if hw.variant_parts(variant)[0] != "single":
-        log("autostart: refused, needs a single-panel variant (1-4)")
+    try:
+        lay = layout_for(variant)
+    except ValueError as e:
+        log("autostart: refused, %s" % (e,))
         return "refused"
     try:
-        application = (builder or APP_BUILDER or _default_builder)(i75, gfx, log)
+        application = (builder or APP_BUILDER or _default_builder)(i75, gfx, log, lay)
     except Exception as e:
         log("autostart: cannot start (%r); staying in the menu" % (e,))
         return "refused"
@@ -500,7 +616,7 @@ def main(reset=None):
         if _exists(AUTOSTART_FILE) and not (i75.switch_pressed(sw_a) and i75.switch_pressed(sw_b)):
             run_unattended(i75, gfx, variant, sw_a, sw_b, log, reset=reset)
             i75.set_led(BLUE[0], BLUE[1], BLUE[2])
-        log("runner: disarmed. Tap B = stage, hold A+B 3 s = arm, hold A 1 s + release = run, hold B 3 s = next display variant. Stages 5-6 = animation clips, 7 = network app (single panel).")
+        log("runner: disarmed. Tap B = stage, hold A+B 3 s = arm, hold A 1 s + release = run, hold B 3 s = next display variant. Stages 5-6 = animation clips, 7 = network app, 8 = text demo, 9 = square marker test.")
         while True:
             runner.tick()
             _sleep_ms(POLL_MS)

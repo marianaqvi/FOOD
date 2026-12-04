@@ -13,6 +13,7 @@ import {
   buildDeviceConfig,
   validateCommandRequest,
   validateHeartbeat,
+  validateSceneRequest,
   validateSettingsPatch,
 } from "../schema";
 import { clearSessionCookie, deviceAuthorized, makeSessionCookie, safeEqual, sameOriginOk, sessionValid } from "./auth";
@@ -176,6 +177,40 @@ export async function postCommand(req: Request, d: Deps): Promise<Response> {
   }
   const warning = offline && (c.type === "play" || c.type === "event" || c.type === "idle") ? `display is offline: this reaction expires in ${Math.min(TTL.offline_max, TTL.default)} s if it does not reconnect` : null;
   return json({ command: created.command, replayed: created.replayed, display_state: displayState(created.command), warning }, created.replayed ? 200 : 201);
+}
+
+export async function postScene(req: Request, d: Deps): Promise<Response> {
+  const g = await staff(req, d, true);
+  if (g instanceof Response) return g;
+  const body = await readJson(req, 8192);
+  if (!body.ok) return body.res;
+  const v = validateSceneRequest(body.value);
+  if (!v.ok) return fail(422, "invalid", v.errors);
+  const sc = v.value;
+  const now = d.now();
+  const [settings, device] = await Promise.all([d.repo.getSettings(), d.repo.getDevice()]);
+  const offline = !device || now - device.received_at > TIMING.offline_after * 1000;
+  const ttl = (asked: number | undefined) => (offline ? Math.min(asked ?? TTL.default, TTL.offline_max) : (asked ?? TTL.default));
+  const base = { actor: g.actor, request_id: sc.request_id ?? null, offline, applies_revision: null as number | null, source: "manual" as const, event: null };
+  let cmd;
+  if (sc.play.type === "idle") {
+    cmd = { ...base, type: "idle" as const, reaction: "idle", speed: 1, cycles: 1, hold: true, ttl_s: ttl(sc.play.ttl_s) };
+  } else {
+    const rs = settings.reactions[sc.play.reaction];
+    cmd = {
+      ...base,
+      type: "play" as const,
+      reaction: sc.play.reaction,
+      speed: sc.play.speed ?? rs.speed,
+      cycles: sc.play.cycles ?? rs.cycles,
+      hold: sc.play.hold === true,
+      ttl_s: ttl(sc.play.ttl_s),
+    };
+  }
+  const r = await d.repo.applyScene(sc.scene, cmd, { actor: g.actor, now, expectedRevision: sc.expected_revision });
+  if (!r.ok) return fail(r.code === "conflict" ? 409 : 422, r.code, r.errors, r.current ? { current: r.current } : {});
+  const warning = offline ? `display is offline: this scene expires in ${Math.min(TTL.offline_max, TTL.default)} s if it does not reconnect` : null;
+  return json({ settings: r.value.settings, command: r.value.command, replayed: r.value.replayed, display_state: displayState(r.value.command), warning }, r.value.replayed ? 200 : 201);
 }
 
 // ---- staff: status --------------------------------------------------------------------

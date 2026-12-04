@@ -9,6 +9,7 @@
 import json
 
 import isotime
+import textlayout
 
 REACTION_IDS = (
     "idle", "wake", "arrive", "weather_rain", "weather_sun", "weather_cloud", "celebrate", "birthday",
@@ -28,6 +29,7 @@ DEFAULT = {
     "enabled_reactions": list(REACTION_IDS),
     "command": None,
     "blackout": False,
+    "text": {"enabled": False, "message": "HELLO WORLD", "color": "#F0F5F1", "size": 1, "auto_size": True},
     "poll_interval_s": 2,
     "heartbeat_interval_s": 15,
     "server_time": "1970-01-01T00:00:00.000Z",
@@ -51,6 +53,12 @@ def _is_num(v, lo, hi):
     return isinstance(v, (int, float)) and not isinstance(v, bool) and lo <= v <= hi
 
 
+def text_size(txt):
+    """The size to lay the message out with: automatic when the server says so (auto_size), else 1 or 2.
+    Size 0 is also accepted as automatic."""
+    return textlayout.AUTO if (txt.get("auto_size") is True or txt.get("size") == 0) else txt["size"]
+
+
 def validate_command(c):
     """None if valid, else a short reason."""
     if not isinstance(c, dict):
@@ -70,6 +78,8 @@ def validate_command(c):
         return "command speed"
     if not _is_int(c.get("cycles"), 1, 20):
         return "command cycles"
+    if c.get("requires_revision") is not None and not _is_int(c.get("requires_revision"), 0, 1000000000):
+        return "command requires_revision"
     if not isinstance(c.get("hold"), bool):
         return "command hold"
     try:
@@ -126,6 +136,18 @@ def validate_config(cfg):
             isotime.parse_iso_ms(cfg.get("server_time"))
         except Exception:
             return "server_time"
+        txt = cfg.get("text")
+        if txt is not None:  # optional for older servers; absent means no text
+            if not isinstance(txt, dict) or not isinstance(txt.get("enabled"), bool):
+                return "text"
+            if not _is_hex(txt.get("color")) or not _is_int(txt.get("size"), 0, 2):
+                return "text fields"  # an old "position" field is ignored
+            if txt.get("auto_size") is not None and not isinstance(txt.get("auto_size"), bool):
+                return "text auto_size"
+            try:
+                textlayout.layout(txt.get("message"), text_size(txt), 64, 64)  # must fit the square canvas
+            except ValueError:
+                return "text message"
         cmd = cfg.get("command")
         if cmd is not None:
             why = validate_command(cmd)

@@ -14,6 +14,75 @@
  "total_frames": 624,
  "total_bytes": 480480,
  "max_lit_pixels": 281,
+ "layout": {
+  "a": [
+   0,
+   4,
+   31,
+   27
+  ],
+  "b": [
+   32,
+   4,
+   63,
+   27
+  ],
+  "shared": {
+   "idle": null,
+   "wake": null,
+   "arrive": null,
+   "weather_rain": null,
+   "weather_sun": [
+    27,
+    2,
+    37,
+    10
+   ],
+   "weather_cloud": [
+    20,
+    1,
+    45,
+    7
+   ],
+   "celebrate": [
+    29,
+    4,
+    35,
+    10
+   ],
+   "birthday": [
+    27,
+    4,
+    37,
+    25
+   ],
+   "sleep": null,
+   "wave": null,
+   "dance": [
+    30,
+    1,
+    35,
+    7
+   ],
+   "bored": null,
+   "clap": null,
+   "launch": [
+    29,
+    4,
+    35,
+    10
+   ],
+   "sunset": [
+    27,
+    2,
+    37,
+    18
+   ],
+   "christmas": null,
+   "thought": null,
+   "morph": null
+  }
+ },
  "reactions": [
   {
    "id": "idle",

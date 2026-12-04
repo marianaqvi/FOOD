@@ -163,6 +163,34 @@ def encode_reaction(frames):
     return bytes(out)
 
 
+def layout_envelopes(reactions):
+    """Movement envelopes for the adaptive layout (source coordinates, inclusive rects [x0, y0, x1, y1]).
+
+    a, b    every pixel sheep A / sheep B ever light, over ALL reactions, so the positions the text-aware
+            layout picks never change when the reaction does
+    shared  per reaction: every pixel of the shared effects (shapes spanning the midline between the
+            sheep), or None for a reaction without any
+    """
+    import reference_renderer as rr
+
+    def rect(points):
+        if not points:
+            return None
+        xs = [p[0] for p in points]
+        ys = [p[1] for p in points]
+        return [min(xs), min(ys), max(xs), max(ys)]
+
+    pa, pb, shared = set(), set(), {}
+    for r in reactions:
+        ps = set()
+        for _d, a, b, fx in r["frames"]:
+            pa |= rr.lit_set(a)
+            pb |= rr.lit_set(b)
+            ps |= rr.split_effects(rr.lit_set(fx))[2]
+        shared[r["id"]] = rect(ps)
+    return {"a": rect(pa), "b": rect(pb), "shared": shared}
+
+
 def build(reactions, source_sha256):
     """Return {filename: bytes} including manifest.json (deterministic)."""
     files = {}
@@ -193,6 +221,7 @@ def build(reactions, source_sha256):
         "total_frames": sum(e["frames"] for e in entries),
         "total_bytes": sum(e["bytes"] for e in entries),
         "max_lit_pixels": max(union_lit(*f[1:]) for r in reactions for f in r["frames"]),
+        "layout": layout_envelopes(reactions),
         "reactions": entries,
     }
     files["manifest.json"] = (json.dumps(manifest, indent=1) + "\n").encode("utf-8")

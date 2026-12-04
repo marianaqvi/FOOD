@@ -23,6 +23,7 @@ export interface Command {
   applied_at: string | null;
   offline_at_issue: boolean;
   applies_revision: number | null; // blackout/resume: settings revision the device must report
+  settings_revision: number | null; // play/idle sent as part of a scene: the revision it must be played with
 }
 
 export interface HistoryEntry {
@@ -54,6 +55,7 @@ export interface NewCommand {
   request_id: string | null;
   offline: boolean;
   applies_revision: number | null;
+  settings_revision?: number | null;
 }
 
 export interface Repository {
@@ -61,6 +63,13 @@ export interface Repository {
   patchSettings(patch: SettingsPatch, ctx: { actor: string; now: number; expectedRevision?: number }): Promise<Ok<Settings> | Fail>;
   undo(ctx: { actor: string; now: number; expectedRevision?: number }): Promise<Ok<Settings> | Fail>;
   setBlackout(on: boolean, ctx: { actor: string; now: number }): Promise<Settings>;
+  /** Settings change and command in ONE step: either both happen or neither. The command is tied to the
+   *  resulting settings revision so the display never plays it with older settings. */
+  applyScene(
+    patch: SettingsPatch,
+    command: Omit<NewCommand, "settings_revision">,
+    ctx: { actor: string; now: number; expectedRevision?: number },
+  ): Promise<(Ok<{ settings: Settings; command: Command; replayed: boolean }>) | Fail>;
   listHistory(limit: number): Promise<HistoryEntry[]>;
   createCommand(input: NewCommand, now: number): Promise<{ command: Command; replayed: boolean }>;
   /** Newest non-expired, unacknowledged play/idle command, marked delivered. Null if none. */

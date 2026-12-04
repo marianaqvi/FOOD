@@ -3,11 +3,13 @@
 # no typing). These are conservative SOFTWARE limits, not measured electrical limits.
 # tests/test_hwscripts.py asserts these agree with shared/limits.json.
 
-HABITAT_W = 64
-HABITAT_H = 32
-ALLOWED_ORIGINS = (0, 64)  # chained 128 x 32 only; single-panel mode always uses 0
+ASSET_W = 64  # source animation frames and masks, never resized
+ASSET_H = 32
+LOGICAL_W = 64  # the creative canvas: 64 x 64 stacked (two panels), 64 x 32 in single-panel mode
+LOGICAL_H = 64
 
 MAX_LIT_PIXELS = 281  # distinct lit habitat pixels in the supplied library
+MAX_TEXT_PIXELS = 120  # extra pixels the text overlay may light on top of a sheep frame (owner-approved 2026-12-04)
 
 # Software RGB scale in permille (100 = 0.10). Hard-clamped in firmware; never raised remotely.
 # HARD_MAX_PERMILLE is the ceiling for the animation player. It was 100 for the first hardware
@@ -25,10 +27,10 @@ MAX_CHANNEL = (255 * HARD_MAX_PERMILLE + 500) // 1000  # 51
 
 # Aggregate per-frame budget: sum over distinct lit pixels of (r*WR + g*WG + b*WB) after scaling.
 # UNCALIBRATED: weights are 1 (no measured per-channel current yet) and the budget is simply
-# MAX_LIT_PIXELS * 3 * MAX_CHANNEL, so with the limits above it cannot trip. It exists so a
+# (MAX_LIT_PIXELS + MAX_TEXT_PIXELS) * 3 * MAX_CHANNEL, so with the limits above it cannot trip. It exists so a
 # measured, stricter value can be dropped in later; the stricter of all limits always wins.
 CHANNEL_WEIGHTS = (1, 1, 1)
-FRAME_BUDGET = MAX_LIT_PIXELS * 3 * MAX_CHANNEL  # 42993
+FRAME_BUDGET = (MAX_LIT_PIXELS + MAX_TEXT_PIXELS) * 3 * MAX_CHANNEL  # 61353
 
 
 def rgb_cost(rgb):

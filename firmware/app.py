@@ -16,8 +16,10 @@
 import json
 
 import config_store
+import habitat
 import isotime
 import power
+import textlayout
 
 FW_VERSION = "i75w-0.4"
 STATUS_FILE = "/net_status.txt"  # last log lines + link state, so a run can be inspected afterwards
@@ -50,13 +52,18 @@ class App:
         self.max_tick_us = 0
         self.wifi_rssi = None
         self.rssi_at = None
+        self.layout = habitat.LayoutController(rend.mode)
+        self.layout_dirty = False
+        self.last_draw = None
+        self.last_cur = None
+        self.redraws = 0
         self.led = None  # optional callable(rgb); set by the supervised runner stage only
         self.led_state = None
         self.led_at = None
         self.status_path = None  # set on the board; None (no file) in tests unless asked
         self.recent = []
         self.status_at = None
-        self.status_seen = 0
+        self.status_sig = None
 
     def log(self, msg):
         self.recent.append(msg)
@@ -74,12 +81,13 @@ class App:
                 self.led(LED_COLOURS[st])
         if self.status_path and (self.status_at is None or self.clock.diff(now, self.status_at) >= STATUS_EVERY_MS):
             self.status_at = now
-            if len(self.recent) != self.status_seen or self.status_seen == 0:
-                self.status_seen = len(self.recent)
+            sig = (len(self.recent), self.recent[-1] if self.recent else "", net is not None and net.wifi.connected, net is not None and net.reachable(), net.fails if net is not None else 0)
+            if sig != self.status_sig:  # rewrite only when the link state or the log changed (flash wear)
+                self.status_sig = sig
                 try:
                     lines = list(self.recent)
                     if net is not None:
-                        lines.append("link: wifi=%s reachable=%s fails=%s requests=%s revision=%s" % (net.wifi.connected, net.reachable(), net.fails, net.requests, self.revision))
+                        lines.append("link: wifi=%s reachable=%s fails=%s requests=%s revision=%s uptime=%ds" % (net.wifi.connected, net.reachable(), net.fails, net.requests, self.revision, self.clock.diff(now, self.booted_at) // 1000))
                     with open(self.status_path, "w") as f:
                         f.write("\n".join(lines) + "\n")
                 except Exception:
@@ -99,12 +107,35 @@ class App:
         permille = power.clamp_permille(power.HARD_MAX_PERMILLE * cfg["brightness_percent"] // 100)
         self.rend.set_colours((c["sheep_a"], c["sheep_b"], c["effects"]), permille)
         self.player.set_blackout(cfg["blackout"])
+        self._apply_text(cfg.get("text"))
         self.enabled = set(cfg["enabled_reactions"])
         self.ambient = cfg["ambient"]
         self.next_rotate = None
         self.revision = cfg["revision"]
         self.cfg = cfg
         self.applied += 1
+
+    def _apply_text(self, txt):
+        """Show the configured message, or clear it. The text is laid out on the logical canvas; the sheep
+        then make room (see habitat.py) before it appears. A message that cannot be laid out on THIS
+        canvas is dropped with a log line, never half drawn."""
+        pts = None
+        if txt and txt["enabled"]:
+            try:
+                pts = textlayout.layout(txt["message"], config_store.text_size(txt), 64, self.rend.canvas_h)
+            except ValueError as e:
+                self.log("app: text not shown (%s)" % (e,))
+        self.rend.set_text(pts, txt["color"] if txt else "#F0F5F1")
+        self._retarget()
+
+    def _retarget(self):
+        """Tell the layout controller what is reserved and what the current reaction needs."""
+        rend = self.rend
+        box = habitat.text_box(rend.text_pts, rend.canvas_h) if rend.text_pts else None
+        env_a, env_b = self.player.sheep_envelopes()
+        env_s = self.player.shared_envelope(self.player.cur)
+        self.layout.set_scene(self.clock.ms(), box, env_a, env_b, env_s)
+        self.layout_dirty = True
 
     def on_config(self, cfg):
         """Called with the parsed JSON of every successful config poll."""
@@ -136,6 +167,10 @@ class App:
         if remaining <= 0:
             self.log("app: ignoring expired command %s" % cmd["id"][:8])
             return
+        need = cmd.get("requires_revision")
+        if need is not None and (self.revision or 0) < need:
+            self.log("app: command %s waits for settings revision %d" % (cmd["id"][:8], need))
+            return  # never play a scene with settings older than the ones it was sent with
         if self.rend.blackout:
             self.log("app: ignoring command during blackout")
             return
@@ -205,8 +240,31 @@ class App:
         return hb
 
     # ---- main loop step ----
+    def _layout_tick(self, drew):
+        now = self.clock.ms()
+        if self.player.cur != self.last_cur:  # a new reaction may have different shared effects
+            self.last_cur = self.player.cur
+            if self.rend.text_pts:
+                self._retarget()
+        oa, ob, ex, vis = self.layout.step(now)
+        rend = self.rend
+        if (oa, ob, ex) != (rend.off_a, rend.off_b, rend.extra_s) or vis != rend.text_on:
+            rend.set_offsets(oa, ob, ex)
+            rend.set_text_visible(vis)
+            self.layout_dirty = True
+        if drew:
+            self.last_draw = now
+            self.layout_dirty = False
+        elif self.layout_dirty and (self.last_draw is None or self.clock.diff(now, self.last_draw) >= habitat.REDRAW_MS or not self.layout.moving):
+            # redraw the retained frame at the new positions; the animation's own timing is untouched
+            if self.player.redraw():
+                self.redraws += 1
+                self.last_draw = now
+            self.layout_dirty = False
+
     def tick(self):
-        self.player.tick()
+        drew = self.player.tick()
+        self._layout_tick(drew)
         if self.net is not None:
             self.net.step()
             now = self.clock.ms()
@@ -218,7 +276,7 @@ class App:
         self._housekeeping(self.clock.ms())
 
 
-def build(i75, gfx, secrets, mode="single", origin=0, assets_dir="/assets", log=print):
+def build(i75, gfx, secrets, lay=("single", (True, True, False)), assets_dir="/assets", log=print):
     """Create the real objects for the board. The display must already be open (once per boot)."""
     import network
     import urandom
@@ -228,7 +286,7 @@ def build(i75, gfx, secrets, mode="single", origin=0, assets_dir="/assets", log=
     import renderer as renderer_mod
 
     clock = player_mod.Clock()
-    rend = renderer_mod.Renderer(i75, gfx, mode, origin, power.DEFAULT_PERMILLE)
+    rend = renderer_mod.Renderer(i75, gfx, lay[0], power.DEFAULT_PERMILLE, topology=lay[1])
     pl = player_mod.Player(rend, assets_dir, clock=clock, log=log)
     pl.load(verify_crc=True)
     store = config_store.ConfigStore(clock, log=log)

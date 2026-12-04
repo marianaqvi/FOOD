@@ -59,6 +59,19 @@ Read from `reference/IMG_9883–9887.jpeg`. Treat as observations to confirm wit
 - **The tutorial's own warning matches the symptom:** "If your panels are in need of a power supply upgrade you might see dimness, glitching, flickering or find your Interstate 75 is constantly rebooting." Its remedy: power the board and panels from an external 5 V supply on the screw terminals (it suggests a barrel-jack supply with a screw-terminal adapter). It also says USB powers "a couple of panels" for modest draw and that panels "can consume up to 4 amps". It advises an external supply, or disconnecting panel power, while programming from a computer.
 - **Cheapest test before buying anything:** a different USB-C charger (5 V 3 A or better) with both panels, cold start. Recorded as a hardware test in `docs/test-log.md`.
 
+## What was on the board when it arrived (found 2026-12-04, from `backups/board-2026-11-25/`)
+
+The studio contact (Ian) reports he ran text on BOTH panels. These files on the board look like his; none contains any power-related code, only standard Pimoroni calls:
+
+- `test.py`: `DISPLAY_INTERSTATE75_128X32` with **`stb_invert=True`**, a full-width rainbow at 15% value (comment: "lock brightness at a safe 15%").
+- `basic/hello_world.py`: 128x32, `color_order=COLOR_ORDER_RGB`, white text ("Hey Juan / i'm building the sign for / our new studio"), no `stb_invert`.
+- `kitt.py`: 128x32, text "HELLO MICHAEL" with a scanning bar.
+- The rest are stock Pimoroni examples (128x128 and 128x32).
+
+Software setup is therefore the standard 128x32 chain, with `stb_invert=True` in at least one of his runs. Our earlier chained tests are not a fair comparison: panel 2 had no power plug in the first one, and with both plugs in the board loses power before any code runs. **Still unknown, and the key question for Ian: what powered the board and the panels when both worked (which supply or USB port, which cable, where the red/black leads were connected, and whether panel power was plugged in before or after the board had power).**
+
+Manufacturer and forum text re-read the same day found no documented extra step: the wiring matches the tutorial, and the forum builders with two panels used one 5 V 4 A supply feeding the panels and the board with the USB 5 V cut. The Pimoroni shop page could not be read (rate limited).
+
 ## Before the first power-up
 
 Step-by-step instructions are in `docs/hardware-proof.md`.
@@ -86,14 +99,16 @@ Step-by-step instructions are in `docs/hardware-proof.md`.
 
 Never run full-white, strobing, or full-panel test patterns.
 
+> **Layout correction (2026-12-04):** the panels are stacked into a 64 x 64 square, not side by side. Notes above that say "left panel", "habitat origin" or "reserved panel" describe the superseded 128 x 32 assumption.
+
 ## Software limits in force
 
 | Limit | Value | Source |
 | --- | --- | --- |
-| Habitat size | 64 x 32 at origin 0 or 64 | `shared/limits.json` |
+| Canvas | 64 x 64 logical square (two 64 x 32 panels stacked); source frames 64 x 32; hardware buffer 128 x 32 | `shared/limits.json`, `docs/display-architecture.md` |
 | Max distinct lit habitat pixels | 281 | enforced by packer, tests, firmware |
 | RGB scale (hard max) | 0.20 (200 permille, max channel 51 of 255); was 0.10 until 2026-11-26. Proof stages 1 to 3 keep their own fixed ceiling of 26 | clamped in firmware, not raisable remotely; the 2x step has no current measurement behind it |
 | Speed range | 0.5x to 1.0x | `shared/limits.json` |
-| Reserved panel | always black | renderer tests, all frames, both origins |
+| Text | one line, up to 120 extra lit pixels, never covered by sheep or effects | renderer, golden and layout tests |
 
 The channel-weighted aggregate frame budget will be calibrated against your measured current. Until you provide measurements the firmware budget stays at the conservative default and is documented as uncalibrated.

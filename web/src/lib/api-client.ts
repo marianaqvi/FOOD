@@ -80,6 +80,8 @@ export const api = {
   undo: (expected_revision: number) => call<{ settings: Settings }>("POST", "/api/settings/undo", { expected_revision }),
   history: () => call<{ history: HistoryItem[] }>("GET", "/api/settings/history"),
   status: () => call<Status>("GET", "/api/status"),
+  scene: (body: Record<string, unknown>) =>
+    call<{ settings: Settings; command: CommandView; replayed: boolean; display_state: CommandView["display_state"]; warning: string | null }>("POST", "/api/scene", { ...body, request_id: uuid() }),
   command: (body: Record<string, unknown>) =>
     call<{ command: CommandView; replayed: boolean; display_state: CommandView["display_state"]; warning: string | null }>("POST", "/api/commands", { ...body, request_id: uuid() }),
 };

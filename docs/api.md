@@ -23,6 +23,7 @@ State is kept in `web/.data/state.json` (git-ignored, atomic write with a `.bak`
 | `POST /api/device/heartbeat` | device bearer token | Acks, reports effective limits (4 KB max) |
 | `GET /api/settings`, `PATCH /api/settings` | staff session | Durable settings, revisions, `expected_revision` conflict check |
 | `POST /api/settings/undo`, `GET /api/settings/history` | staff session | Undo and change history (blackout is never undone) |
+| `POST /api/scene` | staff session | **The everyday send:** look (colours, names, brightness, message) plus animation in ONE atomic step; the command is tied to the resulting settings revision (8 KB max) |
 | `POST /api/commands` | staff session | `play`, `event`, `idle`, `blackout`, `resume` (2 KB max) |
 | `GET /api/status` | staff session | Online state, last command, what the display itself reported |
 | `POST /api/auth/login`, `/logout`, `GET /api/auth/session` | none / session | Staff session cookie (HttpOnly, SameSite=Strict, 8 h) |
@@ -59,3 +60,30 @@ Firmware expectations for milestone 4: poll every `poll_interval_s`, send a hear
 - `file-repository.ts` triggers a Turbopack "dynamic filesystem access" build warning. It is the development repository only; production replaces it with Supabase behind the same `Repository` interface (milestone 5).
 - Rate limiting is per process; production needs a shared store. Dev traffic is cleartext HTTP on a trusted LAN only; production must be HTTPS with certificate validation.
 - No Supabase adapter, no deployment, no week-long test.
+
+## Scenes (2026-12-04)
+
+`POST /api/scene` applies a whole previewed scene atomically:
+
+```json
+{"expected_revision": 12,
+ "scene": {"colors": {"sheep_a": "#FFB34F", "sheep_b": "#75CAFF"}, "brightness_percent": 70,
+           "text": {"enabled": true, "message": "HAPPY FRIDAY", "color": "#FF729D", "size": 0}},
+ "play": {"type": "play", "reaction": "dance", "speed": 1, "cycles": 1, "hold": false},
+ "request_id": "uuid"}
+```
+
+* `scene` may only contain `names`, `colors`, `effects_linked`, `brightness_percent`, `text`; everything is
+  validated before anything changes. Invalid input, a stale `expected_revision` (409), a disabled reaction or a
+  message that cannot fit changes **nothing** (no revision, no history entry, no command).
+* Settings change, history entry and command are written together. If the settings are unchanged the revision does
+  not move. The command carries `requires_revision` (the revision it was sent with) and the display never plays a
+  command with older settings.
+* The same `request_id` returns the same command (idempotent); pressing Send again with a new id plays again.
+* `{"type": "idle"}` with `text: {"enabled": false}` is "Return to idle": message cleared and idle commanded together.
+* Three states stay separate in the UI: the draft (browser), the submitted scene (the server accepted it) and
+  the applied scene (the display acknowledged that command id in a heartbeat).
+* `text.size` is 0 (automatic, default), 1 or 2; the retired `text.position` is accepted and ignored. The device
+  config still includes `size` 1 or 2, a `position` and `auto_size` so firmware deployed before this change keeps
+  accepting configs.
+* `PATCH /api/settings` and `POST /api/commands` are unchanged and still used by the Advanced settings.

@@ -144,6 +144,45 @@ Same rules as Part E: ONE panel (power plug in, board on its `JIN`), panel 2 ful
 
 Record what you see, what the control room says, and anything warm, in `docs/test-log.md`. Unmeasured and untested on the board: Wi-Fi join time, whether `select.poll` and non-blocking sockets behave as on the host, RAM with the network modules loaded, frame timing while Wi-Fi is busy, current draw with the radio on.
 
+## Part G: the stacked square canvas (rewritten 2026-12-04)
+
+**Correction.** Earlier versions of this part, and the layout they describe (panels side by side, habitat origin 32,
+halves swapped), were wrong: the two panels are stacked vertically and form ONE square 64 x 64 canvas. See
+`docs/display-architecture.md`. The side-by-side origin and swap settings no longer exist.
+
+What the earlier measurements still tell us, and what is carried over:
+
+- Far panel (not plugged into the board) = hardware columns 0-63; board panel = columns 64-127.
+- In the owner's photo the far panel lay on top and is turned 180 degrees from the board panel; the sheep and
+  text looked upright with that compensation applied to the far panel only.
+- `firmware/layout.py` therefore starts as: `TOP_PANEL = "far"`, `ROTATE_FAR_PANEL = True`,
+  `ROTATE_BOARD_PANEL = False`. These are **starting values, not proven for the square**.
+
+### The marker test (do this before trusting the layout)
+
+Needs: both panels connected and powered the way you have been running them, the board in a chained variant
+(5, 6, 7 or 8) and `layout.py` installed. Stage 9 lights eight dim dots on the LOGICAL canvas and maps them
+through `layout.py`:
+
+1. Tap **B** eight times (stage 9: eight amber flashes), arm (**A + B** 3 s), hold **A** 1 s and release.
+2. For 15 s you should see, looking at the stack with the top panel above the bottom one: one dot in each of the
+   four OUTER corners of the whole stack, and on the left edge and the right edge a PAIR of dots next to each
+   other either side of the gap between the panels (one on the last row of the top panel, one on the first row of
+   the bottom panel).
+3. Report: are the four corner dots at the four corners? Are the two pairs straight across the join? If a corner
+   is in the wrong place the panel is turned the other way (flip its `ROTATE_*` flag), and if the top and bottom
+   dots are swapped the panels are the other way round (`TOP_PANEL`). Change `layout.py` and redeploy; do not
+   guess. Then run stage 8 (Hello World) and stage 5 (animations).
+
+Expected result when the starting values are right: top-left dot at the top-left of the top panel, top-right at
+its top-right, bottom-left and bottom-right at the corners of the bottom panel, the two pairs adjacent across
+the join, nothing mirrored or upside down.
+
+### Single panel
+
+Variants 1-4 still run one panel as a 64 x 32 canvas (stages 1, 2 and the single-panel clips) and ignore
+`layout.py`.
+
 ## Not done yet in this milestone
 
 - `firmware/renderer.py`, `firmware/player.py`, on-device asset upload, memory and timing measurement.

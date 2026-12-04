@@ -1,3 +1,4 @@
+"""Tests for the CPU reference renderer: the executable spec of the square canvas."""
 import unittest
 
 import _paths  # noqa: F401
@@ -5,6 +6,8 @@ import pack_assets as pa
 import reference_renderer as rr
 
 HARD = rr.HARD_MAX_PERMILLE
+WHITE3 = ["#FFFFFF"] * 3
+EMPTY = bytes(256)
 
 
 def mask_with(*pixels):
@@ -14,12 +17,24 @@ def mask_with(*pixels):
     return bytes(m)
 
 
-EMPTY = bytes(256)
+def lit(buf):
+    return {(x, y) for y, row in enumerate(buf) for x, px in enumerate(row) if px != rr.BLACK}
+
+
+class Sizes(unittest.TestCase):
+    def test_three_sizes_are_distinct_and_agree_with_the_shared_limits(self):
+        lim = rr.LIMITS
+        self.assertEqual((rr.ASSET_W, rr.ASSET_H), (lim["asset"]["width"], lim["asset"]["height"]))
+        self.assertEqual((lim["logical_display"]["width"], lim["logical_display"]["height"]), (64, 64))
+        self.assertEqual((lim["hardware_framebuffer"]["width"], lim["hardware_framebuffer"]["height"]), (128, 32))
+        self.assertEqual((rr.LOGICAL_W, rr.STACKED_H), (64, 64))
+        self.assertEqual(rr.hardware_size(rr.STACKED), (128, 32))
+        self.assertEqual(rr.hardware_size(rr.SINGLE), (64, 32))
+        self.assertEqual(rr.canvas_height(rr.SINGLE), 32)
 
 
 class ColourMaths(unittest.TestCase):
     def test_default_scale_golden(self):
-        # Math.round(240*.1)=24, round(245*.1)=25 (24.5 rounds up), round(241*.1)=24
         self.assertEqual(rr.scale_colour((0xF0, 0xF5, 0xF1), 100), (24, 25, 24))
         self.assertEqual(rr.scale_colour((0xFF, 0xB3, 0x4F), 100), (26, 18, 8))
 
@@ -34,99 +49,149 @@ class ColourMaths(unittest.TestCase):
                 rr.parse_hex(bad)
 
 
-class PanelOrigins(unittest.TestCase):
-    PIX = [(0, 0), (63, 31), (10, 1)]
+class TopologyMapping(unittest.TestCase):
+    """The expected hardware positions below were worked out by hand from the measured facts:
+    far panel = hardware columns 0-63, board panel = 64-127, the far panel lies turned 180 degrees."""
 
-    def test_origin_0(self):
-        buf = rr.compose((mask_with(*self.PIX), EMPTY, EMPTY), ["#FFFFFF"] * 3, HARD, origin=0)
-        self.assertEqual((len(buf), len(buf[0])), (32, 128))
-        self.assertEqual(rr.lit_columns(buf), {0, 63, 10})
-        self.assertNotEqual(buf[0][0], rr.BLACK)
-        self.assertNotEqual(buf[31][63], rr.BLACK)
+    def test_the_four_corners_and_both_rows_beside_the_join(self):
+        m = rr.logical_to_hardware
+        self.assertEqual(m(0, 0), (63, 31))    # top-left     -> far panel, rotated: bottom-right of its half
+        self.assertEqual(m(63, 0), (0, 31))    # top-right    -> far panel
+        self.assertEqual(m(0, 31), (63, 0))    # row above the join, left edge
+        self.assertEqual(m(63, 31), (0, 0))    # row above the join, right edge
+        self.assertEqual(m(0, 32), (64, 0))    # row below the join: board panel, upright
+        self.assertEqual(m(63, 32), (127, 0))
+        self.assertEqual(m(0, 63), (64, 31))   # bottom-left
+        self.assertEqual(m(63, 63), (127, 31))  # bottom-right
 
-    def test_origin_64(self):
-        buf = rr.compose((mask_with(*self.PIX), EMPTY, EMPTY), ["#FFFFFF"] * 3, HARD, origin=64)
-        self.assertEqual(rr.lit_columns(buf), {64, 127, 74})
-        self.assertTrue(all(px == rr.BLACK for row in buf for px in row[:64]))
+    def test_mapping_is_a_bijection_onto_the_hardware_buffer(self):
+        seen = {rr.logical_to_hardware(x, y) for y in range(64) for x in range(64)}
+        self.assertEqual(len(seen), 64 * 64)
+        self.assertEqual({p[0] for p in seen}, set(range(128)))
+        self.assertEqual({p[1] for p in seen}, set(range(32)))
 
-    def test_single_panel_mode(self):
-        buf = rr.compose((mask_with(*self.PIX), EMPTY, EMPTY), ["#FFFFFF"] * 3, HARD, origin=0, mode=rr.SINGLE)
+    def test_top_rows_go_to_the_top_panel_and_bottom_rows_to_the_bottom_panel(self):
+        for top_is_far in (True, False):
+            for y in range(64):
+                hx, _ = rr.logical_to_hardware(5, y, top_is_far=top_is_far)
+                on_far = hx < 64
+                self.assertEqual(on_far, (y < 32) == top_is_far)
+
+    def test_panels_are_rotated_one_by_one_never_the_whole_canvas(self):
+        # no rotation at all: logical (x, y) is simply the panel-local position in that panel's half
+        self.assertEqual(rr.logical_to_hardware(3, 5, rotate_far=False, rotate_board=False), (3, 5))
+        self.assertEqual(rr.logical_to_hardware(3, 37, rotate_far=False, rotate_board=False), (67, 5))
+        # rotating only the board panel leaves the top panel alone
+        self.assertEqual(rr.logical_to_hardware(3, 5, rotate_far=False, rotate_board=True), (3, 5))
+        self.assertEqual(rr.logical_to_hardware(3, 37, rotate_far=False, rotate_board=True), (64 + 60, 26))
+        # the other way round (board panel on top)
+        self.assertEqual(rr.logical_to_hardware(3, 5, top_is_far=False, rotate_far=False, rotate_board=False), (67, 5))
+
+    def test_content_crosses_the_join_in_order_and_unmirrored(self):
+        # a vertical line down column 10 across the join must stay a straight, contiguous run on the canvas
+        # and come out as two mirrored runs on the two panels (the far panel is turned 180 degrees)
+        pts = [rr.logical_to_hardware(10, y) for y in range(28, 36)]
+        far = [p for p in pts if p[0] < 64]
+        board = [p for p in pts if p[0] >= 64]
+        self.assertEqual([p[1] for p in far], [3, 2, 1, 0])      # rows 28..31 read bottom-up on the far panel
+        self.assertEqual([p[1] for p in board], [0, 1, 2, 3])    # rows 32..35 read top-down on the board panel
+        self.assertEqual({p[0] for p in far}, {63 - 10})
+        self.assertEqual({p[0] for p in board}, {64 + 10})
+
+    def test_single_panel_mode_is_the_identity_and_clips(self):
+        self.assertEqual(rr.logical_to_hardware(7, 9, rr.SINGLE), (7, 9))
+        self.assertIsNone(rr.logical_to_hardware(7, 40, rr.SINGLE))
+        self.assertIsNone(rr.logical_to_hardware(64, 0))
+        self.assertIsNone(rr.logical_to_hardware(0, 64))
+        self.assertIsNone(rr.logical_to_hardware(-1, 0))
+
+
+class EffectOwnership(unittest.TestCase):
+    def test_shapes_follow_the_sheep_they_sit_with_and_shared_ones_span_the_midline(self):
+        left = [(5, 5), (6, 5)]
+        right = [(40, 8)]
+        shared = [(30, 2), (31, 2), (32, 2), (33, 2)]
+        a, b, s = rr.split_effects(left + right + shared)
+        self.assertEqual((a, b, s), (set(left), set(right), set(shared)))
+
+    def test_every_pixel_is_owned_exactly_once_for_all_624_frames(self):
+        reactions, _ = pa.load_and_validate()
+        for r in reactions:
+            for _d, _a, _b, fx in r["frames"]:
+                pts = rr.lit_set(fx)
+                a, b, s = rr.split_effects(pts)
+                self.assertEqual(a | b | s, pts)
+                self.assertEqual(len(a) + len(b) + len(s), len(pts))
+
+
+class Composition(unittest.TestCase):
+    def test_home_positions_are_the_diagonal_quadrants_with_no_scaling(self):
+        ma, mb = mask_with((6, 5), (31, 26)), mask_with((32, 5), (60, 26))
+        buf = rr.compose_logical((ma, mb, EMPTY), WHITE3, HARD, rr.STACKED)
+        self.assertEqual(lit(buf), {(38, 5), (63, 26), (0, 37), (28, 58)})
+        self.assertEqual(rr.HOME_A, (32, 0))
+        self.assertEqual(rr.HOME_B, (-32, 32))
+
+    def test_asset_pixels_are_only_shifted_never_added_dropped_or_stretched(self):
+        reactions, _ = pa.load_and_validate()
+        for r in reactions:
+            for n in (0, len(r["frames"]) // 2, len(r["frames"]) - 1):
+                _d, a, b, fx = r["frames"][n]
+                buf = rr.compose_logical((a, b, fx), WHITE3, HARD)
+                want = {(x + 32, y) for x, y in rr.lit_set(a)} | {(x - 32, y + 32) for x, y in rr.lit_set(b)}
+                fa, fb, fs = rr.split_effects(rr.lit_set(fx))
+                mid = rr.mid_offset(rr.HOME_A, rr.HOME_B)
+                want |= {(x + 32, y) for x, y in fa} | {(x - 32, y + 32) for x, y in fb} | {(x + mid[0], y + mid[1]) for x, y in fs}
+                self.assertEqual(lit(buf), want, "%s frame %d" % (r["id"], n))
+
+    def test_shared_effects_sit_between_the_sheep_at_the_centre(self):
+        buf = rr.compose_logical((EMPTY, EMPTY, mask_with((31, 5), (32, 5))), WHITE3, HARD)
+        self.assertEqual(lit(buf), {(31, 21), (32, 21)})  # one connected shape across the midline: midpoint offset (0, 16)
+
+    def test_layer_order_sheep_a_then_b_then_effects_then_text(self):
+        rgb = ["#FF0000", "#00FF00", "#0000FF"]
+        # put all three on the same canvas pixel by choosing offsets
+        a, b, fx = mask_with((0, 0)), mask_with((32, 0)), mask_with((1, 0))
+        buf = rr.compose_logical((a, b, fx), rgb, HARD, rr.SINGLE, off_a=(5, 5), off_b=(-27, 5))
+        # B (green) lands on (5,5) on top of A (red); the effect (blue) at (1,0) is owned by sheep A -> (6,5)
+        self.assertEqual(buf[5][5], rr.scale_colour((0, 255, 0), HARD))
+        self.assertEqual(buf[5][6], rr.scale_colour((0, 0, 255), HARD))
+        t = rr.compose_logical((a, b, fx), rgb, HARD, rr.SINGLE, off_a=(5, 5), off_b=(-27, 5), text=([(5, 5)], "#FFFFFF", None))
+        self.assertEqual(t[5][5], rr.scale_colour((255, 255, 255), HARD))
+
+    def test_text_is_never_covered_non_text_pixels_inside_its_box_are_suppressed(self):
+        a = mask_with((6, 5), (7, 5), (8, 5))
+        box = (38, 4, 38, 6)
+        buf = rr.compose_logical((a, EMPTY, EMPTY), WHITE3, HARD, text=([(38, 5)], "#FF0000", box))
+        self.assertEqual(lit(buf) & {(38, 5), (39, 5), (40, 5)}, {(38, 5), (39, 5), (40, 5)})
+        self.assertEqual(buf[5][38], rr.scale_colour((255, 0, 0), HARD))  # the text colour, not the sheep's
+        no_text_pixel = rr.compose_logical((a, EMPTY, EMPTY), WHITE3, HARD, text=([], "#FF0000", box))
+        self.assertNotIn((38, 5), lit(no_text_pixel))  # the box alone suppresses the sheep pixel there
+        self.assertIn((39, 5), lit(no_text_pixel))
+
+    def test_everything_is_clipped_to_the_canvas(self):
+        a = mask_with((0, 0), (31, 31))
+        buf = rr.compose_logical((a, EMPTY, EMPTY), WHITE3, HARD, off_a=(-1, -1))
+        self.assertEqual(lit(buf), {(30, 30)})
+        single = rr.compose_logical((EMPTY, mask_with((40, 20)), EMPTY), WHITE3, HARD, rr.SINGLE, off_b=(0, 20))
+        self.assertEqual(lit(single), set())  # row 40 is off a 32-row canvas
+
+    def test_blackout_is_black(self):
+        self.assertEqual(lit(rr.compose_logical((mask_with((1, 1)), EMPTY, EMPTY), WHITE3, HARD, blackout=True)), set())
+
+    def test_single_panel_mode_keeps_the_original_64_by_32_layout(self):
+        reactions, _ = pa.load_and_validate()
+        _d, a, b, fx = reactions[0]["frames"][0]
+        buf = rr.compose_logical((a, b, fx), WHITE3, HARD, rr.SINGLE)
         self.assertEqual((len(buf), len(buf[0])), (32, 64))
-        self.assertEqual(rr.lit_columns(buf), {0, 63, 10})
-        with self.assertRaises(ValueError):
-            rr.compose((EMPTY,) * 3, ["#FFFFFF"] * 3, HARD, origin=64, mode=rr.SINGLE)
+        self.assertEqual(lit(buf), rr.lit_set(a) | rr.lit_set(b) | rr.lit_set(fx))
 
-    def test_bad_origin_rejected(self):
-        for o in (1, 32, 63, 65, 128, -1):
-            with self.assertRaises(ValueError):
-                rr.compose((EMPTY,) * 3, ["#FFFFFF"] * 3, HARD, origin=o)
-
-    def test_blackout_is_entirely_black(self):
-        m = mask_with(*self.PIX)
-        for origin in (0, 64):
-            buf = rr.compose((m, m, m), ["#FFFFFF"] * 3, HARD, origin=origin, blackout=True)
-            self.assertEqual(rr.lit_columns(buf), set())
-
-
-class LayerOrderAndColour(unittest.TestCase):
-    COL = ["#F0F5F1", "#FFB34F", "#75CAFF"]
-
-    def test_later_layers_overwrite(self):
-        a = mask_with((5, 5), (6, 6), (7, 7))
-        b = mask_with((6, 6), (7, 7))
-        fx = mask_with((7, 7))
-        buf = rr.compose((a, b, fx), self.COL, HARD, origin=0)
-        ca, cb, cf = (rr.scale_colour(rr.parse_hex(c), HARD) for c in self.COL)
-        self.assertEqual(buf[5][5], ca)
-        self.assertEqual(buf[6][6], cb)  # B over A
-        self.assertEqual(buf[7][7], cf)  # effects over B over A
-
-    def test_unique_lit_count_counts_overlap_once(self):
-        a = mask_with((1, 1), (2, 2))
-        b = mask_with((2, 2), (3, 3))
-        self.assertEqual(rr.unique_lit_count(a, b, mask_with((3, 3), (4, 4))), 4)
-
-    def test_independent_colours(self):
-        buf = rr.compose((mask_with((0, 0)), mask_with((1, 0)), mask_with((2, 0))), self.COL, HARD, origin=64)
-        self.assertEqual({buf[0][64], buf[0][65], buf[0][66]}, {rr.scale_colour(rr.parse_hex(c), HARD) for c in self.COL})
-
-
-class WholeLibrary(unittest.TestCase):
-    """Run every one of the 624 frames through both origins."""
-
-    @classmethod
-    def setUpClass(cls):
-        cls.reactions, _ = pa.load_and_validate(pa.DEFAULT_SRC)
-
-    def test_no_leak_into_reserved_half_and_coverage_cap(self):
-        n = 0
-        for r in self.reactions:
-            for dur, a, b, fx in r["frames"]:
-                lit = rr.unique_lit_count(a, b, fx)
-                self.assertLessEqual(lit, 281)
-                for origin, reserved in ((0, range(64, 128)), (64, range(0, 64))):
-                    buf = rr.compose((a, b, fx), ["#FFFFFF"] * 3, HARD, origin=origin)
-                    cols = rr.lit_columns(buf)
-                    self.assertFalse(cols & set(reserved), "%s leaks into reserved panel" % r["id"])
-                    lit_px = sum(1 for row in buf for px in row if px != rr.BLACK)
-                    self.assertEqual(lit_px, lit, r["id"])
-                n += 1
-        self.assertEqual(n, 624)
-
-    def test_idle_first_frame_golden(self):
-        # Locked values from the canonical source; a change here means the sprite changed.
-        _, a, b, fx = self.reactions[0]["frames"][0]
-        self.assertEqual(self.reactions[0]["id"], "idle")
-        self.assertEqual((len(rr.lit_set(a)), len(rr.lit_set(b)), len(rr.lit_set(fx))), GOLDEN_IDLE0)
-        for m in (a, b):
-            xs = [x for x, _ in rr.lit_set(m)]
-            ys = [y for _, y in rr.lit_set(m)]
-            self.assertEqual((max(xs) - min(xs) + 1, max(ys) - min(ys) + 1), GOLDEN_SHEEP_BBOX)
-
-
-# Measured once from the canonical source (idle frame 0): 96 + 96 sheep pixels, no effects.
-GOLDEN_IDLE0 = (96, 96, 0)
-GOLDEN_SHEEP_BBOX = (17, 16)  # width, height of the original sheep outline
+    def test_to_hardware_places_every_lit_pixel_on_the_right_panel(self):
+        buf = rr.compose_logical((mask_with((6, 5)), mask_with((40, 5)), EMPTY), WHITE3, HARD)
+        self.assertEqual(lit(buf), {(38, 5), (8, 37)})
+        hw = rr.to_hardware(buf)
+        self.assertEqual((len(hw), len(hw[0])), (32, 128))
+        self.assertEqual(lit(hw), {(63 - 38, 31 - 5), (64 + 8, 5)})
 
 
 if __name__ == "__main__":

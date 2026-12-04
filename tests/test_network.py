@@ -110,7 +110,29 @@ class ConfigValidation(unittest.TestCase):
         self.assertIsNotNone(cs.validate_config(weird))
 
 
-class StoreTests(unittest.TestCase):
+class TextConfig(unittest.TestCase):
+    def good(self, **t):
+        txt = {"enabled": True, "message": "Hello world", "color": "#75CAFF", "size": 1, "auto_size": True}
+        txt.update(t)
+        return good_config(text=txt)
+
+    def test_valid_text_and_missing_text_are_accepted(self):
+        self.assertIsNone(cs.validate_config(self.good()))
+        self.assertIsNone(cs.validate_config(good_config()))  # older servers send no text
+
+    def test_bad_text_blocks_the_whole_config(self):
+        for t in ({"message": "HELLO <B>"}, {"message": ""}, {"message": "X" * 30}, {"size": 3}, {"size": True},
+                  {"size": -1}, {"color": "blue"}, {"enabled": "yes"}, {"message": "HELLO WORLD ABCDEFG", "size": 2}):
+            self.assertIsNotNone(cs.validate_config(self.good(**t)), t)
+        self.assertIsNotNone(cs.validate_config(good_config(text="HELLO")))
+        self.assertIsNotNone(cs.validate_config(self.good(auto_size="yes")))
+        # what the server sends so that older firmware still accepts it: size 1 or 2, a position, auto_size
+        self.assertIsNone(cs.validate_config(self.good(size=1, position="bottom", auto_size=True)))
+        self.assertEqual(cs.text_size({"size": 1, "auto_size": True}), 0)
+        self.assertEqual(cs.text_size({"size": 2, "auto_size": False}), 2)
+
+
+
     def setUp(self):
         self.dir = tempfile.mkdtemp()
         self.path = os.path.join(self.dir, "config.json")
@@ -549,7 +571,7 @@ class AppTests(unittest.TestCase):
         if cache is not None:
             with open(os.path.join(self.tmp, "config.json"), "w") as f:
                 f.write(json.dumps(cache))
-        self.rend, self.i75 = tp.make_renderer("single", 0, colours=("#F0F5F1",) * 3)
+        self.rend, self.i75 = tp.make_renderer("single", colours=("#F0F5F1",) * 3)
         self.pl = player_mod.Player(self.rend, tp.ASSETS, clock=self.t.clock, log=self.logs.append)
         self.pl.load()
         self.players.append(self.pl)
@@ -604,6 +626,17 @@ class AppTests(unittest.TestCase):
         cmd2 = good_command(id="22345678-1234-1234-1234-123456789abc", reaction="wave")
         self.app.on_config(self.cfg(command=cmd2))
         self.assertEqual(self.pl.cur, "wave")  # same reaction, NEW id: plays again
+
+    def test_a_command_sent_with_newer_settings_never_plays_with_older_ones(self):
+        cmd = good_command(reaction="wave", requires_revision=40)
+        self.app.revision = 3
+        self.app._command(cmd, "2026-11-26T20:00:00.000Z")
+        self.assertEqual(self.pl.cur, "idle")
+        self.assertIsNone(self.app.last_command)
+        self.assertTrue(any("waits for settings revision 40" in l for l in self.logs))
+        self.app.on_config(self.cfg(revision=40, command=cmd))  # the same poll that carries the settings carries the command
+        self.assertEqual(self.pl.cur, "wave")
+        self.assertEqual(cs.validate_config(self.cfg(command=good_command(requires_revision="x"))), "command requires_revision")
 
     def test_speed_cycles_and_hold_are_passed_through_and_clamped_by_the_player(self):
         self.app.on_config(self.cfg(command=good_command(reaction="dance", speed=0.5, cycles=3)))
@@ -701,6 +734,27 @@ class AppTests(unittest.TestCase):
         self.assertIn("link: wifi=True reachable=True", text)
         self.assertLessEqual(len(self.app.recent), app_mod.RECENT_MAX)
 
+    def test_text_from_the_server_is_shown_once_the_sheep_have_made_room_and_cleared_again(self):
+        txt = {"enabled": True, "message": "Hi there", "color": "#FFB34F", "size": 0}
+        self.app.on_config(self.cfg(revision=12, text=txt))
+        self.assertEqual(len(self.rend.text_pts), len(set(app_mod.textlayout.layout("HI THERE", 0, 64, 32))))
+        self.run_ms(300)
+        self.assertTrue(self.rend.text_on or not self.app.layout.moving)
+        self.app.on_config(self.cfg(revision=13, text=dict(txt, enabled=False)))
+        self.assertEqual(self.rend.text_pts, ())
+        self.assertFalse(self.rend.text_on)
+
+    def test_text_too_wide_for_this_display_is_dropped_not_half_drawn(self):
+        txt = {"enabled": True, "message": "L" * 21, "color": "#FFB34F", "size": 0}  # 83 px wide: refused by the server's 64-wide square too
+        self.assertFalse(self.app.on_config(self.cfg(revision=14, text=txt)))
+        self.assertEqual(self.rend.text_pts, ())
+
+    def test_invalid_text_config_is_rejected_and_the_last_good_stays(self):
+        self.app.on_config(self.cfg(revision=15, text={"enabled": True, "message": "OK", "color": "#FFFFFF", "size": 0}))
+        n = len(self.rend.text_pts)
+        self.assertFalse(self.app.on_config(self.cfg(revision=16, text={"enabled": True, "message": "NO<", "color": "#FFFFFF", "size": 0})))
+        self.assertEqual((self.app.revision, len(self.rend.text_pts)), (15, n))
+
     def test_heartbeat_payload_has_the_fields_the_server_requires(self):
         hb = self.app.heartbeat()
         for k in ("fw_version", "asset_version", "config_revision", "last_command_id", "reaction", "state", "blackout", "brightness_permille", "effective_cap_permille", "uptime_s"):
@@ -712,20 +766,36 @@ class AppTests(unittest.TestCase):
         self.assertEqual((hb["state"], hb["reaction"], hb["last_command_id"]), ("playing", "wave", good_command()["id"]))
         json.dumps(hb)  # serialisable
 
-    def test_reserved_half_stays_black_in_chained_mode_through_a_full_session(self):
-        i75 = tp.make_i75("chained")
-        rend = player_mod.renderer_mod.Renderer(i75, i75.display, "chained", 64, 200, ("#F0F5F1",) * 3) if hasattr(player_mod, "renderer_mod") else tp.renderer_mod.Renderer(i75, i75.display, "chained", 64, 200, ("#F0F5F1",) * 3)
+    def test_a_stacked_session_with_text_keeps_the_text_clean_and_animates_the_layout(self):
+        i75 = tp.make_i75("stacked")
+        rend = tp.renderer_mod.Renderer(i75, i75.display, "stacked", 200, ("#F0F5F1",) * 3)
         pl = player_mod.Player(rend, tp.ASSETS, clock=self.t.clock, log=lambda m: None)
         pl.load()
         self.players.append(pl)
         a = app_mod.App(pl, rend, cs.ConfigStore(self.t.clock, os.path.join(self.tmp, "c2.json"), log=lambda m: None), self.t.clock, log=lambda m: None)
         a.boot()
-        a.on_config(self.cfg(command=good_command(reaction="birthday")))
-        for _ in range(400):
+        txt = {"enabled": True, "message": "Hello world", "color": "#FFFFFF", "size": 0}
+        a.on_config(self.cfg(text=txt, command=good_command(reaction="birthday")))
+        start = len(i75.snapshots)
+        for _ in range(300):
             a.tick()
             self.t.t += 10
-        for s in i75.snapshots:
-            self.assertFalse({x for x, _ in s.lit()} & set(range(0, 64)))
+        shots = i75.snapshots[start:]
+        text_hw = {tp.rr.logical_to_hardware(x, y) for x, y in app_mod.textlayout.layout("HELLO WORLD")}
+        white = tp.rr.scale_colour((255, 255, 255), 200)
+        shown = [s for s in shots if {p for p, c in s.lit().items() if c == white} == text_hw]
+        self.assertTrue(shown, "the text must appear once the sheep have made room")
+        first_text = shots.index(shown[0])
+        self.assertFalse(any(any(c == white for c in s.lit().values()) for s in shots[:first_text]), "no text before the room is made")
+        self.assertGreater(a.redraws, 3, "the layout transition redraws the retained frame at intermediate positions")
+        tp.assert_snapshots_safe(self, i75)
+        # clearing returns the sheep home and removes the text
+        a.on_config(self.cfg(revision=20, text=dict(txt, enabled=False)))
+        for _ in range(100):
+            a.tick()
+            self.t.t += 10
+        self.assertFalse(any(c == white for c in i75.snapshots[-1].lit().values()))
+        self.assertEqual((rend.off_a, rend.off_b), ((32, 0), (-32, 32)))
 
 
 if __name__ == "__main__":
