@@ -212,3 +212,71 @@ def to_hardware(logical, mode=STACKED, **topology):
 def lit_columns(buf):
     """Set of columns containing any non-black pixel."""
     return {x for row in buf for x, px in enumerate(row) if px != BLACK}
+
+
+# ---------------------------------------------------------------------------------------------------------
+# Mallow world: the executable spec of Renderer.draw_world() (written independently, with sets and dicts).
+# ---------------------------------------------------------------------------------------------------------
+WORLD_MAX_LIT = 281
+WORLD_MAX_TEXT = 120
+WORLD_BUDGET = (281 + 120) * 3 * ((255 * HARD_MAX_PERMILLE + 500) // 1000)  # firmware/power.FRAME_BUDGET
+
+
+def compose_world(groups, text_pts, text_hex, scale_permille, zone=None, canvas_h=64, blackout=False, budget=WORLD_BUDGET):
+    """groups = [(points, '#RRGGBB', trim)] back to front. Returns (pixels {(x, y): rgb}, info) where pixels is
+    None when the frame is rejected (black). Survivors of a group are its distinct, on-canvas, outside-zone
+    pixels not overwritten by a later group or the text. While the scene is over MAX_LIT or the budget, remove
+    the last survivor of the group with the largest trim > 0 (later group wins ties)."""
+    if blackout:
+        return {}, {"lit": 0, "text": 0, "cost": 0, "rejected": False}
+    rgbs, cost_px, surv = [], [], []
+    seen_later = set()
+    text = []
+    for p in (text_pts or ()):
+        if 0 <= p[0] < 64 and 0 <= p[1] < canvas_h and p not in text:
+            text.append(tuple(p))
+    tset = set(text)
+    for pts, hexcol, _ in groups:
+        rgb = scale_colour(parse_hex(hexcol), scale_permille)
+        rgbs.append(rgb)
+        cost_px.append(sum(rgb))
+        own = []
+        for p in pts:
+            p = tuple(p)
+            if not (0 <= p[0] < 64 and 0 <= p[1] < canvas_h):
+                continue
+            if zone and zone[0] <= p[0] <= zone[2] and zone[1] <= p[1] <= zone[3]:
+                continue
+            if p not in own:
+                own.append(p)
+        surv.append(own)
+    covered = set(tset)
+    for g in range(len(groups) - 1, -1, -1):
+        surv[g] = [p for p in surv[g] if p not in covered]
+        covered |= set(surv[g]) | {p for p in surv[g]}
+    # (a pixel owned by several groups survives only in the LAST one; the loop above walks back to front)
+    text_rgb = scale_colour(parse_hex(text_hex or "#F0F5F1"), scale_permille)
+    lit = sum(len(s) for s in surv)
+    cost = sum(len(surv[g]) * cost_px[g] for g in range(len(groups))) + len(text) * sum(text_rgb)
+    ok = len(text) <= WORLD_MAX_TEXT
+    while ok and (lit > WORLD_MAX_LIT or cost > budget):
+        pick = -1
+        for g in range(len(groups)):
+            t = groups[g][2]
+            if t > 0 and surv[g] and (pick < 0 or t >= groups[pick][2]):
+                pick = g
+        if pick < 0:
+            ok = False
+            break
+        surv[pick].pop()
+        lit -= 1
+        cost -= cost_px[pick]
+    if not ok:
+        return None, {"lit": 0, "text": 0, "cost": 0, "rejected": True}
+    out = {}
+    for g in range(len(groups)):
+        for p in surv[g]:
+            out[p] = rgbs[g]
+    for p in text:
+        out[p] = text_rgb
+    return out, {"lit": lit, "text": len(text), "cost": cost, "rejected": False}

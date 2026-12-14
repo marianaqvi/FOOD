@@ -6,6 +6,7 @@ import { FileRepository } from "@/lib/server/file-repository";
 import * as h from "@/lib/server/handlers";
 import { loadEnv, type Env } from "@/lib/server/env";
 import { RateLimiter } from "@/lib/server/rate-limit";
+import { interpret, mockWeather, openMeteo } from "@/lib/server/weather";
 import { defaultSettings, validateSettingsPatch, validateCommandRequest, validateHeartbeat } from "@/lib/schema";
 
 const TOKEN = "t".repeat(40);
@@ -17,7 +18,7 @@ let deps: h.Deps;
 function makeDeps(envOver: Partial<Record<string, string>> = { MOCK_MODE: "1", DEVICE_TOKEN: TOKEN }): h.Deps {
   dir = mkdtempSync(join(tmpdir(), "fc-"));
   const env: Env = loadEnv({ DATA_DIR: dir, ...envOver });
-  return { env, repo: new FileRepository(join(dir, "state.json")), limiter: new RateLimiter(), now: () => clock, assetVersion: () => "abc123def456" };
+  return { env, repo: new FileRepository(join(dir, "state.json")), limiter: new RateLimiter(), now: () => clock, assetVersion: () => "abc123def456", weather: mockWeather(envOver.WEATHER_MOCK ?? "clear") };
 }
 function rq(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Request {
   const init: RequestInit = { method, headers: { ...headers } };
@@ -127,10 +128,10 @@ describe("schema validation", () => {
 describe("text overlay setting", () => {
   const patch = (t: unknown) => h.patchSettings(rq("PATCH", "/api/settings", { patch: { text: t } }, staffH), deps);
   it("stores the message in capitals and sends it in the device config", async () => {
-    const r = await patch({ enabled: true, message: "welcome, sam!", color: "#75caff", size: 0 });
+    const r = await patch({ enabled: true, message: "hi, sam!", color: "#75caff", size: 0 });
     expect(r.status).toBe(200);
     const cfg = await j(await h.deviceConfig(rq("GET", "/api/device/config", undefined, devH), deps));
-    expect(cfg.text).toEqual({ enabled: true, message: "WELCOME, SAM!", color: "#75CAFF", size: 1, position: "bottom", auto_size: true });
+    expect(cfg.text).toEqual({ enabled: true, message: "HI, SAM!", color: "#75CAFF", size: 1, position: "bottom", auto_size: true });
   });
   it("is off by default, automatic size, and has no position setting any more", async () => {
     const cfg = await j(await h.deviceConfig(rq("GET", "/api/device/config", undefined, devH), deps));
@@ -176,18 +177,18 @@ describe("text overlay setting", () => {
 
 describe("scenes: one atomic send of the whole previewed scene", () => {
   const scene = (body: Record<string, unknown>) => h.postScene(rq("POST", "/api/scene", { request_id: "scene-" + Math.random().toString(36).slice(2, 12), ...body }, staffH), deps);
-  const look = { colors: { sheep_a: "#ffb34f", sheep_b: "#75caff" }, brightness_percent: 70, text: { enabled: true, message: "happy friday", color: "#ff729d", size: 0 } };
+  const look = { colors: { sheep_a: "#ffb34f", sheep_b: "#75caff" }, brightness_percent: 70, text: { enabled: true, message: "happy day", color: "#ff729d", size: 0 } };
   it("applies the look and creates the command together, tied to the new settings revision", async () => {
     await heartbeat();
     const r = await scene({ scene: look, play: { type: "play", reaction: "dance" } });
     expect(r.status).toBe(201);
     const d = await j(r);
     expect(d.settings.revision).toBe(2);
-    expect(d.settings.text.message).toBe("HAPPY FRIDAY");
+    expect(d.settings.text.message).toBe("HAPPY DAY");
     expect(d.command.settings_revision).toBe(2);
     const cfg = await j(await h.deviceConfig(rq("GET", "/api/device/config", undefined, devH), deps));
     expect(cfg.revision).toBe(2);
-    expect(cfg.text.message).toBe("HAPPY FRIDAY");
+    expect(cfg.text.message).toBe("HAPPY DAY");
     expect(cfg.colors.sheep_a).toBe("#FFB34F");
     expect(cfg.command).toMatchObject({ id: d.command.id, reaction: "dance", requires_revision: 2 });
   });
@@ -545,5 +546,230 @@ describe("status never fakes an online display", () => {
     await heartbeat();
     const all = [await h.getStatus(rq("GET", "/api/status"), deps), await h.getSettings(rq("GET", "/api/settings"), deps), await h.session(rq("GET", "/api/auth/session"), deps)];
     for (const r of all) expect(await r.text()).not.toContain(TOKEN);
+  });
+});
+
+
+// ---- the Mallow world ------------------------------------------------------------------------------------------
+const world = (ops: unknown[], extra: Record<string, unknown> = {}) => h.patchSettings(rq("PATCH", "/api/settings", { patch: { world: { ops, ...extra } } }, staffH), deps);
+const add = (id: string, name: string, color = "#F0F5F1") => ({ op: "add", id, name, color });
+const roster = async () => (await j(await h.getSettings(rq("GET", "/api/settings"), deps))).settings.world.mallows as { id: string; name: string; color: string }[];
+
+describe("Mallow roster", () => {
+  it("adds, edits and removes Mallows; the same Join twice adds one; a colour edit keeps identity", async () => {
+    expect((await world([add("maria-001", "Maria")])).status).toBe(200);
+    expect((await world([add("maria-001", "Maria")])).status).toBe(200); // double click
+    expect(await roster()).toEqual([{ id: "maria-001", name: "Maria", color: "#F0F5F1" }]);
+    await world([add("ian-0001", "Ian", "#ff6fa5")]);
+    await world([{ op: "update", id: "maria-001", color: "#00ff00" }]);
+    const r = await roster();
+    expect(r.map((m) => [m.id, m.name, m.color])).toEqual([["maria-001", "Maria", "#00FF00"], ["ian-0001", "Ian", "#FF6FA5"]]);
+    await world([{ op: "remove", id: "ian-0001" }]);
+    expect((await roster()).map((m) => m.id)).toEqual(["maria-001"]);
+  });
+
+  it("holds at most four, refuses duplicate names and unknown ids, and rejects malformed operations", async () => {
+    for (const [i, n] of ["A", "B", "C", "D"].entries()) expect((await world([add("m-" + i + "-abcd", n)])).status).toBe(200);
+    const full = await world([add("m-9-abcd", "E")]);
+    expect(full.status).toBe(422);
+    expect(JSON.stringify(await j(full))).toContain("at most 4");
+    expect((await world([add("m-8-abcd", "a")])).status).toBe(422); // name taken (case-insensitive)
+    expect((await world([{ op: "update", id: "nobody", name: "X" }])).status).toBe(422);
+    for (const bad of [{ op: "add", id: "UPPER", name: "X", color: "#FFFFFF" }, { op: "add", id: "ok-id-1", name: "<b>", color: "#FFFFFF" }, { op: "add", id: "ok-id-1", name: "X", color: "red" }, { op: "run", id: "x" }, { op: "update", id: "m-0-abcd" }]) {
+      expect((await world([bad])).status).toBe(422);
+    }
+    expect((await roster()).length).toBe(4);
+  });
+
+  it("is atomic with revisions and undo restores the roster", async () => {
+    await world([add("m-0-abcd", "Maria")]);
+    const rev = (await j(await h.getSettings(rq("GET", "/api/settings"), deps))).settings.revision;
+    await world([add("m-1-abcd", "Ian")]);
+    expect((await roster()).length).toBe(2);
+    const un = await h.undoSettings(rq("POST", "/api/settings/undo", undefined, staffH), deps);
+    expect(un.status).toBe(200);
+    expect((await roster()).map((m) => m.name)).toEqual(["Maria"]);
+    expect(rev).toBeGreaterThan(0);
+  });
+
+  it("a stale browser cannot overwrite a newer roster", async () => {
+    await world([add("m-0-abcd", "Maria")]);
+    const res = await h.patchSettings(rq("PATCH", "/api/settings", { expected_revision: 1, patch: { world: { ops: [add("m-1-abcd", "Ian")] } } }, staffH), deps);
+    expect(res.status).toBe(409);
+  });
+
+  it("a text message must fit the 44 px reserved zone while the world is on", async () => {
+    const long = "ABCDEFGHIJKLM"; // 51 px: fine for the classic sheep, too wide for the zone
+    const r1 = await h.patchSettings(rq("PATCH", "/api/settings", { patch: { text: { enabled: true, message: long } } }, staffH), deps);
+    expect(r1.status).toBe(422);
+    await h.patchSettings(rq("PATCH", "/api/settings", { patch: { world: { enabled: false } } }, staffH), deps);
+    const r2 = await h.patchSettings(rq("PATCH", "/api/settings", { patch: { text: { enabled: true, message: long } } }, staffH), deps);
+    expect(r2.status).toBe(200);
+    const r3 = await h.patchSettings(rq("PATCH", "/api/settings", { patch: { world: { enabled: true } } }, staffH), deps);
+    expect(r3.status).toBe(422); // turning the world back on with a message that does not fit is refused
+  });
+});
+
+describe("device config, weather, environment", () => {
+  it("sends the roster and the weather to the board, and nothing else about people", async () => {
+    deps = makeDeps({ MOCK_MODE: "1", DEVICE_TOKEN: TOKEN, WEATHER_MOCK: "rain" });
+    await world([add("m-0-abcd", "Maria", "#ffb34f")]);
+    const cfg = await j(await h.deviceConfig(rq("GET", "/api/device/config", undefined, devH), deps));
+    expect(cfg.world).toEqual({ enabled: true, seed: 20261204, accessory_color: "#E8D68F", raining: true, backgrounds: true, mallows: [{ id: "m-0-abcd", name: "Maria", color: "#FFB34F" }] });
+    expect(cfg.text.message).toBeDefined();
+    expect(cfg.revision).toBeGreaterThan(1);
+  });
+
+  it("GET /api/environment reports London time, mood, weather and the next takeovers", async () => {
+    clock = Date.parse("2026-12-07T09:14:30Z"); // Monday, GMT
+    const env = await j(await h.getEnvironment(rq("GET", "/api/environment"), deps));
+    expect(env.london).toMatchObject({ time: "09:14", weekday: 0, offset_min: 0 });
+    expect(env.phase).toBe("waking");
+    expect(env.takeover).toBeNull();
+    expect(env.next).toEqual({ green_s: 30, food_s: 930 });
+    expect(env.backgrounds_enabled).toBe(false);
+    expect(env.weather.source).toBe("mock");
+    clock = Date.parse("2026-07-14T10:15:20Z"); // Tuesday, BST: 11:15 London
+    const summer = await j(await h.getEnvironment(rq("GET", "/api/environment"), deps));
+    expect(summer.london.time).toBe("11:15");
+    expect(summer.takeover).toEqual({ kind: "green", secondsLeft: 100 });
+  });
+
+  it("the heartbeat accepts the world fields and rejects bad ones", async () => {
+    expect((await heartbeat({ mode: "world", mallows: 3, time_synced: true, takeover: "green" })).status).toBe(200);
+    expect((await heartbeat({ mode: "party" })).status).toBe(422);
+    expect((await heartbeat({ mallows: 5 })).status).toBe(422);
+    expect((await heartbeat({ takeover: "disco" })).status).toBe(422);
+  });
+
+  it("a state file from before the Mallow world loads with the classic sheep and no Mallows", async () => {
+    const old = defaultSettings() as unknown as Record<string, unknown>;
+    delete old.world;
+    writeFileSync(join(dir, "state.json"), JSON.stringify({ version: 1, settings: old, history: [], commands: [] }));
+    const repo = new FileRepository(join(dir, "state.json"));
+    const s = await repo.getSettings();
+    expect(s.world).toMatchObject({ enabled: false, mallows: [] });
+  });
+
+  it("a real older state file with a long message (wider than the Mallow zone) is NOT discarded as corrupt", async () => {
+    const old = defaultSettings() as unknown as Record<string, unknown>;
+    delete old.world;
+    old.text = { enabled: true, message: "MARIA SAYS HI", color: "#75CAFF", size: 0 }; // 13 chars, 51 px: fine for the classic sheep
+    old.revision = 51;
+    writeFileSync(join(dir, "state.json"), JSON.stringify({ version: 1, settings: old, history: [], commands: [] }));
+    const repo = new FileRepository(join(dir, "state.json"));
+    const s = await repo.getSettings();
+    expect(repo.recoveredFrom).toBeNull();
+    expect(readdirSync(dir).filter((f) => f.includes("corrupt"))).toEqual([]);
+    expect([s.revision, s.text.message, s.world.enabled]).toEqual([51, "MARIA SAYS HI", false]);
+  });
+});
+
+describe("weather source", () => {
+  const ok = (c: unknown) => (async () => new Response(JSON.stringify({ current: c }), { status: 200 })) as unknown as typeof fetch;
+  it("interprets rain by amount and by code, and dry otherwise", () => {
+    expect(interpret({ rain: 0.4, weather_code: 3 }, 0).raining).toBe(true);
+    expect(interpret({ weather_code: 61 }, 0).raining).toBe(true);
+    expect(interpret({ rain: 0, weather_code: 3, temperature_2m: 8.6 }, 0)).toMatchObject({ raining: false, temperature_c: 9 });
+  });
+  it("never blocks, caches, survives failure, and a stale reading means dry", async () => {
+    let calls = 0;
+    let mode: "rain" | "fail" = "rain";
+    const f = (async () => {
+      calls++;
+      if (mode === "fail") throw new Error("offline");
+      return new Response(JSON.stringify({ current: { rain: 1, weather_code: 63 } }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const w = openMeteo(f);
+    expect(w.current(1000)).toMatchObject({ source: "none", raining: false, stale: true }); // returns at once, fetch started
+    await new Promise((r) => setTimeout(r, 20));
+    expect(w.current(2000)).toMatchObject({ source: "open-meteo", raining: true, stale: false });
+    expect(calls).toBe(1);
+    w.current(2000 + 60_000); // within ten minutes: cached, no new request
+    expect(calls).toBe(1);
+    mode = "fail";
+    w.current(2000 + 11 * 60_000);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(w.current(2000 + 12 * 60_000)).toMatchObject({ raining: true }); // the failure kept the last good reading
+    expect(w.current(2000 + 4 * 3600_000)).toMatchObject({ raining: false, stale: true }); // three hours old: treated as dry
+  });
+  it("ignores a malformed reply", async () => {
+    const w = openMeteo(ok("nonsense"));
+    w.current(0);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(w.current(1)).toMatchObject({ source: "none" });
+  });
+});
+
+// ---- the live mirror, gradients on demand -----------------------------------------------------------------------
+describe("world picture from the board", () => {
+  const picture = { t: 12000, r: false, bd: null, a: [["m-0-abcd", 20, 10, 1, 1, "walk", 1, 40]] };
+  const post = (body: unknown, headers: Record<string, string> = devH) => h.deviceWorld(rq("POST", "/api/device/world", body, headers), deps);
+
+  it("stores the board's latest picture, reports its age, and never invents one", async () => {
+    expect((await j(await h.getWorld(rq("GET", "/api/world"), deps))).snapshot).toBeNull();
+    expect((await post(picture)).status).toBe(200);
+    clock += 3000;
+    const got = await j(await h.getWorld(rq("GET", "/api/world"), deps));
+    expect(got.snapshot.a[0]).toMatchObject({ id: "m-0-abcd", x: 20, clip: "walk" });
+    expect(got.age_s).toBe(3);
+  });
+  it("needs the device token and rejects anything malformed or oversized", async () => {
+    expect((await post(picture, {})).status).toBe(401);
+    expect((await post({ ...picture, a: [["m-0-abcd", 20, 10, 1, 1, "moonwalk", 1, 40]] })).status).toBe(422);
+    expect((await post({ ...picture, bd: "disco" })).status).toBe(422);
+    expect((await post("x".repeat(5000))).status).toBe(413);
+  });
+});
+
+describe("gradients on demand and the scheduled-gradient setting", () => {
+  const backdrop = (body: Record<string, unknown>) => h.postCommand(rq("POST", "/api/commands", { type: "backdrop", request_id: "bd-" + Math.random().toString(36).slice(2, 12), ...body }, staffH), deps);
+  const devCfg = async () => j(await h.deviceConfig(rq("GET", "/api/device/config", undefined, devH), deps));
+
+  it("sends play commands to the display with the default minutes, and stop and unlock", async () => {
+    await heartbeat();
+    let r = await backdrop({ action: "green" });
+    expect(r.status).toBe(201);
+    let c = (await devCfg()).command;
+    expect(c).toMatchObject({ type: "backdrop", reaction: "green", cycles: 2, speed: 1, hold: false });
+    r = await backdrop({ action: "food" });
+    c = (await devCfg()).command;
+    expect(c).toMatchObject({ type: "backdrop", reaction: "food", cycles: 3 });
+    r = await backdrop({ action: "green", minutes: 7 });
+    expect((await devCfg()).command).toMatchObject({ reaction: "green", cycles: 7 });
+    await backdrop({ action: "stop" });
+    expect((await devCfg()).command).toMatchObject({ reaction: "stop" });
+    await backdrop({ action: "unlock" });
+    expect((await devCfg()).command).toMatchObject({ reaction: "unlock" });
+    expect(c.id).toBeTruthy();
+  });
+  it("only the newest is served, the display's acknowledgement marks it applied, and bad requests are refused", async () => {
+    await heartbeat();
+    const first = await j(await backdrop({ action: "green" }));
+    const second = await j(await backdrop({ action: "food" }));
+    const status = async () => (await j(await h.getStatus(rq("GET", "/api/status"), deps))).commands as { id: string; display_state: string }[];
+    expect((await status()).find((x) => x.id === first.command.id)?.display_state).toBe("superseded");
+    const cfg = await devCfg();
+    expect(cfg.command.id).toBe(second.command.id);
+    await heartbeat({ last_command_id: cfg.command.id });
+    expect((await status()).find((x) => x.id === second.command.id)?.display_state).toBe("applied");
+    for (const bad of [{ action: "disco" }, { action: "green", minutes: 0 }, { action: "green", minutes: 11 }, { action: "green", minutes: 1.5 }, {}, { action: "green", extra: 1 }]) {
+      expect((await backdrop(bad)).status).toBe(422);
+    }
+  });
+  it("an offline display gets a short expiry and a warning, like any command", async () => {
+    const r = await j(await backdrop({ action: "green" }));
+    expect(r.warning).toMatch(/offline/);
+  });
+  it("scheduled gradients are a setting that defaults on, reaches the board, and the heartbeat reports the real state", async () => {
+    expect((await devCfg()).world.backgrounds).toBe(true);
+    expect((await h.patchSettings(rq("PATCH", "/api/settings", { patch: { world: { backgrounds: false } } }, staffH), deps)).status).toBe(200);
+    expect((await devCfg()).world.backgrounds).toBe(false);
+    expect((await h.patchSettings(rq("PATCH", "/api/settings", { patch: { world: { backgrounds: "yes" } } }, staffH), deps)).status).toBe(422);
+    expect((await heartbeat({ backgrounds: "locked", backdrop: "green" })).status).toBe(200);
+    const st = await j(await h.getStatus(rq("GET", "/api/status"), deps));
+    expect(st.device).toMatchObject({ backgrounds: "locked", backdrop: "green" });
+    expect((await heartbeat({ backgrounds: "maybe" })).status).toBe(422);
+    expect((await heartbeat({ backdrop: "disco" })).status).toBe(422);
   });
 });

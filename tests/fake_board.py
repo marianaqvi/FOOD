@@ -34,6 +34,10 @@ class FakeDisplay:
         if 0 <= x < self.w and 0 <= y < self.h:  # the real driver clips silently
             self.px[(x, y)] = self.pen
 
+    def pixel_span(self, x, y, n):
+        for i in range(n):
+            self.pixel(x + i, y)
+
     def get_bounds(self):
         return (self.w, self.h)
 

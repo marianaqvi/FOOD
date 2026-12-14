@@ -6,8 +6,8 @@
   "rgb_scale": {
     "unit": "permille",
     "default_permille": 100,
-    "run_permille": 200,
-    "hard_max_permille": 200
+    "run_permille": 800,
+    "hard_max_permille": 800
   },
   "speed": {
     "min": 0.5,

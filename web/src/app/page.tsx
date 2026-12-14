@@ -1,13 +1,6 @@
-import ControlRoom from "@/components/ControlRoom";
+import WorldRoom from "@/components/world/WorldRoom";
+import "./world.css";
 
 export default function Home() {
-  return (
-    <main>
-      <header>
-        <span className="eyebrow">FOOD · Arts &amp; Technology</span>
-        <h1>Sheep Habitat</h1>
-      </header>
-      <ControlRoom />
-    </main>
-  );
+  return <WorldRoom />;
 }

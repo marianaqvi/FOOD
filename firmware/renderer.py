@@ -20,6 +20,7 @@
 
 import habitat
 import power
+import wordmarkdata
 
 ASSET_W = 64
 ASSET_H = 32
@@ -65,6 +66,9 @@ class Renderer:
         self.text_on = False
         self._black = gfx.create_pen(0, 0, 0)
         self._canvas = bytearray(LOGICAL_W * habitat.CANVAS_H["stacked"])
+        self._bg_key = None
+        self._bg_pens_cache = []
+        self._has_span = hasattr(gfx, "pixel_span")
         self.set_colours(colours, permille)
 
     # ---- configuration ----
@@ -135,6 +139,100 @@ class Renderer:
             self.gfx.pixel(base + 63 - x, 31 - ly)
         else:
             self.gfx.pixel(base + x, ly)
+
+    def _pix_span(self, x, y, n):
+        if self._has_span:
+            self.gfx.pixel_span(x, y, n)
+        else:  # an older graphics build without pixel_span
+            for i in range(n):
+                self.gfx.pixel(x + i, y)
+
+    def _span(self, x, y, n):
+        """A horizontal run of LOGICAL pixels through the same panel mapping as _plot."""
+        if self.mode == "single":
+            self._pix_span(x, y, n)
+            return
+        top = y < 32
+        ly = y if top else y - 32
+        far = top == self.top_is_far
+        rot = self.rot_far if far else self.rot_board
+        base = 0 if far else 64
+        if rot:
+            self._pix_span(base + 64 - x - n, 31 - ly, n)
+        else:
+            self._pix_span(base + x, ly, n)
+
+    def _bg_pens(self, palette, level, fit=power.BG_PERMILLE):
+        """One pen per palette colour at the BACKGROUND ceiling (power.BG_PERMILLE), scaled by the fade level 0..100.
+        Every channel of every LED stays at or below power.BG_MAX_CHANNEL whatever the video or the server says."""
+        p = min(self.permille, power.BG_PERMILLE, fit) * level // 100
+        if self._bg_key != (id(palette), p):
+            self._bg_pens_cache = [self.gfx.create_pen(*power.scale_rgb(c, p)) for c in palette]
+            self._bg_key = (id(palette), p)
+        return self._bg_pens_cache
+
+    def draw_backdrop(self, groups, zone, bd, level, wordmark=False, show_text=True):
+        """A full-panel gradient video frame (already loaded into bd.buf) with the lit Mallow, accessory, rain and message
+        pixels punched out as black silhouettes, or, with wordmark=True, the FOOD wordmark in black and nothing else.
+        The brightness is the staff setting, capped by power.BG_PERMILLE and by the video's own power fit (power.BG_BUDGET over
+        its most expensive frame), never by the sheep-era budget. Returns the gradient pixel count."""
+        gfx = self.gfx
+        gfx.set_pen(self._black)
+        gfx.clear()
+        self.last_lit = self.last_text = self.last_cost = 0
+        if self.blackout or level <= 0:
+            self._update()
+            return 0
+        pens = self._bg_pens(bd.palette, level, bd.fit_permille)
+        buf = bd.buf
+        i = 0
+        last = -1
+        set_pen = gfx.set_pen
+        pix_span = self._pix_span
+        stacked = self.mode != "single"
+        for y in range(self.canvas_h):
+            runs = buf[i]
+            i += 1
+            if stacked:  # the panel mapping is the same for the whole row: work it out once
+                top = y < 32
+                ly = y if top else y - 32
+                far = top == self.top_is_far
+                rot = self.rot_far if far else self.rot_board
+                base = 0 if far else 64
+                hy = 31 - ly if rot else ly
+            else:
+                rot = False
+                base = 0
+                hy = y
+            x = 0
+            for _ in range(runs):
+                c = buf[i]
+                n = buf[i + 1]
+                i += 2
+                if c != last:
+                    set_pen(pens[c])
+                    last = c
+                pix_span(base + 64 - x - n if rot else base + x, hy, n)
+                x += n
+        gfx.set_pen(self._black)
+        h = self.canvas_h
+        if wordmark:
+            for x, y, n in wordmarkdata.RUNS:
+                self._span(x, y, n)
+        else:
+            for g in groups:
+                for p in g[0]:
+                    x = p[0]
+                    y = p[1]
+                    if 0 <= x < LOGICAL_W and 0 <= y < h and not (zone is not None and zone[0] <= x <= zone[2] and zone[1] <= y <= zone[3]):
+                        self._plot(y * LOGICAL_W + x)
+            if show_text and self.text_on:
+                for x, y in self.text_pts:
+                    if 0 <= x < LOGICAL_W and 0 <= y < h:
+                        self._plot(y * LOGICAL_W + x)
+        self.last_lit = LOGICAL_W * h
+        self._update()
+        return LOGICAL_W * h
 
     def _put_mask(self, rec, base, dx, dy, code, box, touched):
         canvas = self._canvas
@@ -256,3 +354,103 @@ class Renderer:
                 canvas[idx] = code
                 touched.append(idx)
         return self._flush(touched)
+
+    def draw_world(self, groups, zone=None):
+        """Compose the Mallow world: groups = [(points, '#RRGGBB', trim)] back to front (later over earlier),
+        plus the message (self.text_pts, drawn last, only when self.text_on). Everything is clipped to the canvas;
+        non-text pixels inside `zone` (x0, y0, x1, y1) are dropped. The caps are computed on the FINAL composed
+        scene: while it is over the lit-pixel cap or the aggregate budget, pixels are removed from groups with
+        trim > 0 (largest trim first, later group first, last pixel first), never from trim 0 (bodies) or the
+        text. If bodies and text alone are over a limit the whole frame is replaced by black. Returns the lit
+        non-text pixel count (0 for blackout or a rejected frame)."""
+        gfx = self.gfx
+        gfx.set_pen(self._black)
+        gfx.clear()
+        self.last_lit = self.last_text = self.last_cost = 0
+        if self.blackout:
+            self._update()
+            return 0
+        canvas = self._canvas
+        h = self.canvas_h
+        n = len(groups)
+        lists = []
+        costs = []
+        rgbs = []
+        for g in range(n):
+            pts, hexcol, _trim = groups[g]
+            rgb = power.scale_rgb(power.parse_hex(hexcol), self.permille)
+            rgbs.append(rgb)
+            costs.append(power.rgb_cost(rgb))
+            code = g + 1
+            lst = []
+            for p in pts:
+                x = p[0]
+                y = p[1]
+                if 0 <= x < LOGICAL_W and 0 <= y < h and not (zone is not None and zone[0] <= x <= zone[2] and zone[1] <= y <= zone[3]):
+                    idx = y * LOGICAL_W + x
+                    if canvas[idx] != code:
+                        canvas[idx] = code
+                        lst.append(idx)
+            lists.append(lst)
+        tcode = n + 1
+        tlist = []
+        if self.text_on:
+            for x, y in self.text_pts:
+                if 0 <= x < LOGICAL_W and 0 <= y < h:
+                    idx = y * LOGICAL_W + x
+                    if canvas[idx] != tcode:
+                        canvas[idx] = tcode
+                        tlist.append(idx)
+        live = []
+        for g in range(n):
+            code = g + 1
+            live.append([i for i in lists[g] if canvas[i] == code])
+        total = 0
+        cost = len(tlist) * self._costs[3]
+        for g in range(n):
+            total += len(live[g])
+            cost += len(live[g]) * costs[g]
+        ok = len(tlist) <= power.MAX_TEXT_PIXELS
+        while ok and (total > power.MAX_LIT_PIXELS or cost > self.frame_budget):
+            pick = -1
+            best = 0
+            for g in range(n):
+                t = groups[g][2]
+                if t > 0 and live[g] and (t > best or (t == best and pick >= 0)):
+                    best = t
+                    pick = g
+            if pick < 0:
+                ok = False
+                break
+            idx = live[pick].pop()
+            canvas[idx] = 0
+            total -= 1
+            cost -= costs[pick]
+        if not ok:
+            self.rejected += 1
+            for g in range(n):
+                for i in lists[g]:
+                    canvas[i] = 0
+            for i in tlist:
+                canvas[i] = 0
+            self._update()
+            return 0
+        for g in range(n):
+            if live[g]:
+                gfx.set_pen(gfx.create_pen(rgbs[g][0], rgbs[g][1], rgbs[g][2]))
+                for idx in live[g]:
+                    self._plot(idx)
+                    canvas[idx] = 0
+        if tlist:
+            gfx.set_pen(self._pens[3])
+            for idx in tlist:
+                self._plot(idx)
+                canvas[idx] = 0
+        for g in range(n):  # clear pixels that were overwritten or removed
+            for i in lists[g]:
+                canvas[i] = 0
+        self.last_lit = total
+        self.last_text = len(tlist)
+        self.last_cost = cost
+        self._update()
+        return total

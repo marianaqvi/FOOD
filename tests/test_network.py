@@ -467,6 +467,38 @@ class NetClientScheduling(unittest.TestCase):
     def cfg_ok(self):
         return (200, json.dumps({"revision": 1}).encode(), None)
 
+    def test_the_world_picture_is_posted_every_two_seconds_and_a_failure_never_backs_off_the_real_traffic(self):
+        net = self.make([])
+        net.state_payload = lambda: {"t": 1, "a": []}
+        self.run_for(9000)
+        states = [c for c in self.http.calls if c[2] == "/api/device/world"]
+        self.assertGreaterEqual(len(states), 3)
+        self.assertEqual(json.loads(states[0][3]), {"t": 1, "a": []})
+        gaps = [b[0] - a[0] for a, b in zip(states, states[1:])]
+        self.assertTrue(all(1900 <= g <= 3500 for g in gaps), gaps)
+        # an older server answers 404 to the picture: the config poll keeps its rhythm and nothing backs off
+        self.c.t = 0
+        net = self.make([])
+        orig = self.http.start
+
+        def start(method, path, body=None):
+            ok = orig(method, path, body)
+            if path == "/api/device/world":
+                self.http.result = (404, b"", None)
+            return ok
+
+        self.http.start = start
+        net.state_payload = lambda: {"t": 2}
+        self.run_for(30000)
+        self.assertEqual(net.fails, 0)
+        self.assertGreaterEqual(len([c for c in self.http.calls if c[2] == "/api/device/config"]), 12)
+        # nothing to say (not in world mode): no request is made
+        self.c.t = 0
+        net = self.make([])
+        net.state_payload = lambda: None
+        self.run_for(9000)
+        self.assertEqual([c for c in self.http.calls if c[2] == "/api/device/world"], [])
+
     def test_heartbeat_first_then_polls_every_two_seconds_and_heartbeats_every_fifteen(self):
         net = self.make([(200, b"{}", None)] + [self.cfg_ok()] * 40)
         self.run_for(31000)
@@ -782,7 +814,7 @@ class AppTests(unittest.TestCase):
             self.t.t += 10
         shots = i75.snapshots[start:]
         text_hw = {tp.rr.logical_to_hardware(x, y) for x, y in app_mod.textlayout.layout("HELLO WORLD")}
-        white = tp.rr.scale_colour((255, 255, 255), 200)
+        white = tp.rr.scale_colour((255, 255, 255), power.HARD_MAX_PERMILLE)  # the page sends 100% of the firmware cap
         shown = [s for s in shots if {p for p, c in s.lit().items() if c == white} == text_hw]
         self.assertTrue(shown, "the text must appear once the sheep have made room")
         first_text = shots.index(shown[0])

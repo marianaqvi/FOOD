@@ -34,10 +34,11 @@ FW = os.path.join(ROOT, "firmware")
 CODE = [
     ("/power.py", "power.py"), ("/hwtest_common.py", "hwtest_common.py"), ("/renderer.py", "renderer.py"), ("/player.py", "player.py"),
     ("/fallback.py", "fallback.py"), ("/isotime.py", "isotime.py"), ("/config_store.py", "config_store.py"),
-    ("/network_client.py", "network_client.py"), ("/app.py", "app.py"), ("/habitat.py", "habitat.py"), ("/layout.py", "layout.py"), ("/textlayout.py", "textlayout.py"), ("/fontdata.py", "fontdata.py"),
+    ("/network_client.py", "network_client.py"), ("/app.py", "app.py"), ("/habitat.py", "habitat.py"), ("/clockmodel.py", "clockmodel.py"), ("/backdrop.py", "backdrop.py"), ("/wordmarkdata.py", "wordmarkdata.py"), ("/world.py", "world.py"), ("/worldapp.py", "worldapp.py"), ("/mallowdata.py", "mallowdata.py"), ("/layout.py", "layout.py"), ("/textlayout.py", "textlayout.py"), ("/fontdata.py", "fontdata.py"),
     ("/main.py", os.path.join("tools", "stage_runner_main.py")),
 ]
-SHA = "import hashlib, binascii\nprint(binascii.hexlify(hashlib.sha256(open(%r,'rb').read()).digest()).decode())"
+SHA = ("import hashlib, binascii, gc\ngc.collect()\nh = hashlib.sha256()\nf = open(%r, 'rb')\n"
+       "while True:\n    d = f.read(1024)\n    if not d:\n        break\n    h.update(d)\nf.close()\nprint(binascii.hexlify(h.digest()).decode())")  # streamed: the big video files do not fit in RAM at once
 MANIFEST = "/deploy_manifest.json"
 
 
@@ -53,6 +54,8 @@ def main():
     expect = dict(e.split("=", 1) for e in args.expect)
 
     jobs = [(dst, os.path.join(FW, src)) for dst, src in CODE]
+    for name in ("green", "food"):  # the packed gradient videos (scripts/pack_backdrops.py), about 630 KB together
+        jobs.append(("/assets/backdrops/%s.bdp" % name, os.path.join(FW, "assets", "backdrops", name + ".bdp")))
     if args.secrets:
         sp = os.path.join(FW, "secrets.py")
         if not os.path.exists(sp):
@@ -61,6 +64,7 @@ def main():
 
     b = Board()
     b.enter_raw()
+    b.exec("import os\ntry:\n    os.mkdir('/assets/backdrops')\nexcept OSError:\n    pass")
 
     def board_sha(p):
         out, err = b.exec(SHA % p)

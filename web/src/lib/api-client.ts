@@ -18,6 +18,15 @@ export interface DeviceStatus {
   brightness_permille?: number;
   effective_cap_permille?: number;
   last_command_id?: string | null;
+  mode?: "world" | "classic" | null;
+  mallows?: number | null;
+  time_synced?: boolean | null;
+  takeover?: "green" | "food" | null;
+  backgrounds?: "on" | "off" | "locked" | "fault" | null;
+  backdrop?: "green" | "food" | null;
+  rssi?: number | null;
+  free_ram?: number | null;
+  uptime_s?: number;
 }
 export interface CommandView {
   id: string;
@@ -42,6 +51,21 @@ export interface Status {
   device: DeviceStatus;
   last_command: CommandView | null;
   commands: CommandView[];
+}
+export interface Environment {
+  now: string;
+  london: { time: string; weekday: number; offset_min: number; date: string };
+  phase: "asleep" | "waking" | "active" | "winding_down" | "weekend";
+  activity: number;
+  takeover: { kind: "green" | "food"; secondsLeft: number } | null;
+  next: { green_s: number | null; food_s: number | null };
+  weather: { raining: boolean; description: string; temperature_c: number | null; observed_at: string | null; stale: boolean; source: string };
+  backgrounds_enabled: boolean;
+}
+export interface WorldPicture {
+  snapshot: import("./schema").WorldSnapshot | null;
+  age_s: number | null;
+  server_time: string;
 }
 export interface HistoryItem {
   revision: number;
@@ -80,6 +104,8 @@ export const api = {
   undo: (expected_revision: number) => call<{ settings: Settings }>("POST", "/api/settings/undo", { expected_revision }),
   history: () => call<{ history: HistoryItem[] }>("GET", "/api/settings/history"),
   status: () => call<Status>("GET", "/api/status"),
+  environment: () => call<Environment>("GET", "/api/environment"),
+  world: () => call<WorldPicture>("GET", "/api/world"),
   scene: (body: Record<string, unknown>) =>
     call<{ settings: Settings; command: CommandView; replayed: boolean; display_state: CommandView["display_state"]; warning: string | null }>("POST", "/api/scene", { ...body, request_id: uuid() }),
   command: (body: Record<string, unknown>) =>

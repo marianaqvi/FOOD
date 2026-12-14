@@ -12,6 +12,7 @@ export interface Env {
   deviceId: string;
   dataDir: string;
   allowedOrigins: string[];
+  weather: "live" | "rain" | "clear"; // WEATHER_MOCK=rain|clear forces the weather (development and tests)
   problems: string[]; // why the server is not usable (prod mode only)
 }
 
@@ -39,6 +40,7 @@ export function loadEnv(e: Record<string, string | undefined> = process.env): En
     deviceToken,
     deviceId: e.DEVICE_ID || "reception-1",
     dataDir,
+    weather: e.WEATHER_MOCK === "rain" ? "rain" : e.WEATHER_MOCK === "clear" ? "clear" : "live",
     allowedOrigins: (e.ALLOWED_ORIGINS || "").split(",").map((s) => s.trim()).filter(Boolean),
     problems,
   };

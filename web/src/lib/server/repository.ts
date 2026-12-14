@@ -1,13 +1,13 @@
 // Repository interface. The development implementation is file-backed (file-repository.ts).
 // The production target is Vercel + Supabase Postgres behind THE SAME interface (milestone 5);
 // nothing in the handlers or UI knows which one is in use. Never write JSON to Vercel's disk.
-import type { DeviceCommand, Heartbeat, Settings, SettingsPatch } from "../schema";
+import type { DeviceCommand, Heartbeat, Settings, SettingsPatch, WorldSnapshot } from "../schema";
 
 export type CommandStatus = "queued" | "delivered" | "applied" | "expired" | "superseded";
 
 export interface Command {
   id: string; // uuid, new for every request, including a replay of the same reaction
-  type: "play" | "idle" | "blackout" | "resume";
+  type: "play" | "idle" | "backdrop" | "blackout" | "resume";
   reaction: string | null;
   speed: number;
   cycles: number;
@@ -75,6 +75,9 @@ export interface Repository {
   /** Newest non-expired, unacknowledged play/idle command, marked delivered. Null if none. */
   servableCommand(now: number): Promise<DeviceCommand | null>;
   recordHeartbeat(hb: Heartbeat, now: number): Promise<void>;
+  /** The board's latest world picture. Memory only, like the heartbeat: a stale picture must never look live. */
+  recordWorld(snap: WorldSnapshot, now: number): Promise<void>;
+  getWorld(): Promise<{ snapshot: WorldSnapshot; received_at: number } | null>;
   getDevice(): Promise<DeviceRecord | null>;
   getCommands(limit: number, now: number): Promise<Command[]>;
 }

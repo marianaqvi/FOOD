@@ -64,7 +64,7 @@ class PowerModule(unittest.TestCase):
     def test_hard_clamp(self):
         self.assertEqual(power.clamp_permille(99999), power.HARD_MAX_PERMILLE)
         self.assertEqual(power.clamp_permille(-5), 0)
-        self.assertEqual(power.MAX_CHANNEL, 51)
+        self.assertEqual(power.MAX_CHANNEL, (255 * power.HARD_MAX_PERMILLE + 500) // 1000)
         self.assertEqual(max(power.scale_rgb((255, 255, 255), 1000)), power.MAX_CHANNEL)
 
     def test_parse_hex(self):
@@ -441,9 +441,10 @@ class VisibilityStage(unittest.TestCase):
         self.assertEqual(h.i75.snapshots[-1].lit(), {})
 
     def test_power_hard_clamp_is_unchanged_by_the_diagnostic(self):
-        self.assertEqual(power.HARD_MAX_PERMILLE, 200)  # raised from 100 on 2026-11-26, owner request
-        self.assertEqual(power.MAX_CHANNEL, 51)
-        self.assertEqual(max(power.scale_rgb((255, 255, 255), 1000)), 51)
+        self.assertEqual(power.HARD_MAX_PERMILLE, 800)  # raised from 100 to 200 on 2026-11-26, then to 400 and 800 on 2026-12-07, all at the owner's request
+        self.assertEqual(power.MAX_CHANNEL, 204)
+        self.assertEqual(max(power.scale_rgb((255, 255, 255), 1000)), 204)
+        self.assertEqual((power.BG_PERMILLE, power.BG_MAX_CHANNEL, power.BG_BUDGET), (800, 204, 1400000))  # gradients: the sprite ceiling at most, in practice limited by each video's power fit
         self.assertEqual(self.hw.PROOF_MAX_CHANNEL, 26)  # proof stages keep their own fixed ceiling
 
 

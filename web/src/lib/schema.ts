@@ -3,6 +3,7 @@
 // Limits come from shared/limits.json (copied by `npm run sync-assets`); the firmware keeps
 // its own copy of the hard limits and tests assert they agree.
 import limits from "../generated/limits.json";
+import mallowAssets from "../generated/mallow.json";
 import { AUTO_SIZE, TEXT_SIZES, layoutText, normaliseMessage } from "./text";
 
 export const SCHEMA_VERSION = 1;
@@ -20,6 +21,12 @@ export const LABEL_MAX = 32;
 export const PRESETS_MAX = 20;
 export const ROTATION_MAX = 18;
 export const ROTATION_INTERVAL = { min: 30, max: 3600 };
+
+export const MAX_MALLOWS: number = mallowAssets.max_agents;
+/** The reserved text zone is 44 px wide (x 10..53): in the Mallow world a message must fit inside it. */
+export const WORLD_TEXT_WIDTH = mallowAssets.text_exclusion.x_max - mallowAssets.text_exclusion.x_min + 1;
+export const DEFAULT_ACCESSORY = "#E8D68F";
+const MALLOW_ID = /^[a-z0-9-]{1,36}$/;
 
 export type Hex = string; // "#RRGGBB", stored upper-case
 
@@ -50,6 +57,31 @@ export interface TextSettings {
   color: Hex;
   size: number; // 0 = automatic (the default), 1 or 2
 }
+export interface MallowSetting {
+  id: string; // chosen by the browser once ("Join the world" twice cannot add twice), 1-36 of a-z 0-9 -
+  name: string;
+  color: Hex;
+}
+export interface WorldSettings {
+  enabled: boolean; // false: the classic two sheep (kept as a fallback)
+  seed: number; // the world's random seed (browser preview and board use the same one)
+  accessory_color: Hex; // umbrellas, hearts, music notes, Zs
+  backgrounds: boolean; // play the scheduled green and FOOD gradients on the display (staff can still play them by hand)
+  mallows: MallowSetting[]; // at most MAX_MALLOWS
+}
+export type MallowOp =
+  | { op: "add"; id: string; name: string; color: Hex }
+  | { op: "update"; id: string; name?: string; color?: Hex }
+  | { op: "remove"; id: string };
+export interface WorldPatch {
+  enabled?: boolean;
+  seed?: number;
+  accessory_color?: Hex;
+  backgrounds?: boolean;
+  mallows?: MallowSetting[]; // replace the whole roster (used by undo and by loading saved state)
+  ops?: MallowOp[]; // add / edit / remove one Mallow; an edit never restarts a Mallow or repeats its arrival
+}
+
 export interface Settings {
   schema_version: number;
   revision: number;
@@ -63,6 +95,7 @@ export interface Settings {
   events: Record<string, string | null>; // event name -> reaction id
   presets: Preset[];
   text: TextSettings; // small capitals drawn over the sheep, centred on the join of the two panels
+  world: WorldSettings;
   blackout: boolean; // changed only through commands; survives reboot until explicit resume
 }
 
@@ -77,6 +110,7 @@ export interface SettingsPatch {
   events?: Record<string, string | null>;
   presets?: Preset[];
   text?: Partial<TextSettings>;
+  world?: WorldPatch;
 }
 
 export type Result<T> = { ok: true; value: T } | { ok: false; errors: string[] };
@@ -107,6 +141,7 @@ export function defaultSettings(now = new Date(0).toISOString()): Settings {
     events,
     presets: [],
     text: { enabled: false, message: "HELLO WORLD", color: limits.default_colors.sheep_a, size: AUTO_SIZE },
+    world: { enabled: true, seed: 20261204, accessory_color: DEFAULT_ACCESSORY, backgrounds: true, mallows: [] },
     blackout: false,
   };
 }
@@ -158,7 +193,7 @@ export function validateSettingsPatch(input: unknown): Result<SettingsPatch> {
   const errors: string[] = [];
   const out: SettingsPatch = {};
   if (!isObj(input)) return { ok: false, errors: ["patch must be an object"] };
-  unknownKeys(input, ["names", "colors", "effects_linked", "brightness_percent", "ambient", "reactions", "events", "presets", "text"], "", errors);
+  unknownKeys(input, ["names", "colors", "effects_linked", "brightness_percent", "ambient", "reactions", "events", "presets", "text", "world"], "", errors);
 
   if ("names" in input) {
     const n = input.names;
@@ -320,6 +355,81 @@ export function validateSettingsPatch(input: unknown): Result<SettingsPatch> {
       }
     }
   }
+  if ("world" in input) {
+    const w = input.world;
+    if (!isObj(w)) errors.push("world: must be an object");
+    else {
+      unknownKeys(w, ["enabled", "seed", "accessory_color", "backgrounds", "mallows", "ops"], "world.", errors);
+      const o: WorldPatch = {};
+      if ("enabled" in w) {
+        if (typeof w.enabled !== "boolean") errors.push("world.enabled: must be a boolean");
+        else o.enabled = w.enabled;
+      }
+      if ("seed" in w) {
+        const n = num(w.seed, "world.seed", 0, 4294967295, errors, true);
+        if (n !== undefined) o.seed = n;
+      }
+      if ("backgrounds" in w) {
+        if (typeof w.backgrounds !== "boolean") errors.push("world.backgrounds: must be a boolean");
+        else o.backgrounds = w.backgrounds;
+      }
+      if ("accessory_color" in w) {
+        const h = hex(w.accessory_color, "world.accessory_color", errors);
+        if (h !== undefined) o.accessory_color = h;
+      }
+      const mallowFields = (m: Record<string, unknown>, where: string, needAll: boolean) => {
+        const id = typeof m.id === "string" && MALLOW_ID.test(m.id) ? m.id : undefined;
+        if (!id) errors.push(`${where}.id: 1 to 36 chars of a-z, 0-9, -`);
+        let name: string | undefined;
+        let color: Hex | undefined;
+        if (needAll || "name" in m) name = text(m.name, `${where}.name`, NAME_MAX, errors);
+        if (needAll || "color" in m) color = hex(m.color, `${where}.color`, errors);
+        return { id, name, color };
+      };
+      if ("mallows" in w) {
+        const list = w.mallows;
+        if (!Array.isArray(list) || list.length > MAX_MALLOWS) errors.push(`world.mallows: array of at most ${MAX_MALLOWS}`);
+        else {
+          const out: MallowSetting[] = [];
+          list.forEach((m, i) => {
+            if (!isObj(m)) return void errors.push(`world.mallows[${i}]: must be an object`);
+            unknownKeys(m, ["id", "name", "color"], `world.mallows[${i}].`, errors);
+            const f = mallowFields(m, `world.mallows[${i}]`, true);
+            if (f.id && f.name && f.color) out.push({ id: f.id, name: f.name, color: f.color });
+          });
+          o.mallows = out;
+        }
+      }
+      if ("ops" in w) {
+        const list = w.ops;
+        if (!Array.isArray(list) || list.length > 8) errors.push("world.ops: array of at most 8");
+        else {
+          const ops: MallowOp[] = [];
+          list.forEach((m, i) => {
+            const where = `world.ops[${i}]`;
+            if (!isObj(m)) return void errors.push(`${where}: must be an object`);
+            if (m.op === "add") {
+              unknownKeys(m, ["op", "id", "name", "color"], `${where}.`, errors);
+              const f = mallowFields(m, where, true);
+              if (f.id && f.name && f.color) ops.push({ op: "add", id: f.id, name: f.name, color: f.color });
+            } else if (m.op === "update") {
+              unknownKeys(m, ["op", "id", "name", "color"], `${where}.`, errors);
+              const f = mallowFields(m, where, false);
+              if (!("name" in m) && !("color" in m)) errors.push(`${where}: nothing to change`);
+              if (f.id && ("name" in m ? f.name : true) && ("color" in m ? f.color : true)) ops.push({ op: "update", id: f.id, ...("name" in m ? { name: f.name } : {}), ...("color" in m ? { color: f.color } : {}) } as MallowOp);
+            } else if (m.op === "remove") {
+              unknownKeys(m, ["op", "id"], `${where}.`, errors);
+              const id = typeof m.id === "string" && MALLOW_ID.test(m.id) ? m.id : undefined;
+              if (!id) errors.push(`${where}.id: 1 to 36 chars of a-z, 0-9, -`);
+              else ops.push({ op: "remove", id });
+            } else errors.push(`${where}.op: add, update or remove`);
+          });
+          o.ops = ops;
+        }
+      }
+      out.world = o;
+    }
+  }
   return errors.length ? { ok: false, errors } : { ok: true, value: out };
 }
 
@@ -337,23 +447,56 @@ export function applyPatch(base: Settings, patch: SettingsPatch): Result<Setting
   if (patch.text) Object.assign(next.text, patch.text);
 
   const errors: string[] = [];
+  if (patch.world) {
+    const w = patch.world;
+    if (w.enabled !== undefined) next.world.enabled = w.enabled;
+    if (w.seed !== undefined) next.world.seed = w.seed;
+    if (w.accessory_color !== undefined) next.world.accessory_color = w.accessory_color;
+    if (w.backgrounds !== undefined) next.world.backgrounds = w.backgrounds;
+    if (w.mallows) next.world.mallows = w.mallows.map((m) => ({ ...m }));
+    for (const op of w.ops ?? []) {
+      const i = next.world.mallows.findIndex((m) => m.id === op.id);
+      if (op.op === "add") {
+        if (i >= 0) continue; // the same "Join the world" sent twice: nothing happens, nobody is added twice
+        next.world.mallows.push({ id: op.id, name: op.name, color: op.color });
+        next.world.enabled = true; // introducing a Mallow switches the world on
+      } else if (i < 0) errors.push(`world.ops: no Mallow with id ${op.id}`);
+      else if (op.op === "update") Object.assign(next.world.mallows[i], { ...(op.name !== undefined ? { name: op.name } : {}), ...(op.color !== undefined ? { color: op.color } : {}) });
+      else next.world.mallows.splice(i, 1);
+    }
+    if (next.world.mallows.length > MAX_MALLOWS) errors.push(`world.mallows: the world holds at most ${MAX_MALLOWS} Mallows`);
+    const ids = new Set<string>();
+    const names = new Set<string>();
+    for (const m of next.world.mallows) {
+      if (ids.has(m.id)) errors.push(`world.mallows: duplicate id ${m.id}`);
+      ids.add(m.id);
+      const key = m.name.toLowerCase();
+      if (names.has(key)) errors.push(`world.mallows: the name ${m.name} is already taken`);
+      names.add(key);
+    }
+  }
   for (const [ev, id] of Object.entries(next.events)) {
     if (id && !next.reactions[id].enabled) errors.push(`events.${ev}: ${id} is disabled`);
   }
   for (const id of next.ambient.rotation) if (!next.reactions[id].enabled) errors.push(`ambient.rotation: ${id} is disabled`);
   if (next.ambient.mode === "rotation" && next.ambient.rotation.length === 0) errors.push("ambient.rotation: choose at least one reaction for rotation mode");
   if (!next.reactions.idle.enabled) errors.push("reactions.idle: idle cannot be disabled (it is the fallback)");
-  const lt = layoutText(next.text.message, next.text.size);
+  const lt = layoutText(next.text.message, next.text.size, next.world.enabled ? WORLD_TEXT_WIDTH : 64);
   if (!lt.ok) errors.push(`text: ${lt.error}`); // the stored message must always be displayable on the 64 x 64 square
   return errors.length ? { ok: false, errors } : { ok: true, value: next };
 }
 
 // ---- commands ----------------------------------------------------------------------------
 
+export const BACKDROP_ACTIONS = ["green", "food", "stop", "unlock"] as const;
+export type BackdropAction = (typeof BACKDROP_ACTIONS)[number];
+export const BACKDROP_MINUTES = { min: 1, max: 10, green: 2, food: 3 };
+
 export type CommandRequest =
   | { type: "play"; reaction: string; speed?: number; cycles?: number; hold?: boolean; ttl_s?: number; request_id?: string }
   | { type: "event"; event: string; ttl_s?: number; request_id?: string }
   | { type: "idle"; ttl_s?: number; request_id?: string }
+  | { type: "backdrop"; action: BackdropAction; minutes?: number; ttl_s?: number; request_id?: string }
   | { type: "blackout"; request_id?: string }
   | { type: "resume"; request_id?: string };
 
@@ -393,11 +536,19 @@ export function validateCommandRequest(input: unknown): Result<CommandRequest> {
     common(["ttl_s"]);
     ttl();
     out = { type, ttl_s, request_id };
+  } else if (type === "backdrop") {
+    common(["action", "minutes", "ttl_s"]);
+    ttl();
+    const action = (BACKDROP_ACTIONS as readonly unknown[]).includes(input.action) ? (input.action as BackdropAction) : undefined;
+    if (!action) errors.push("action: green, food, stop or unlock");
+    let minutes: number | undefined;
+    if ("minutes" in input) minutes = num(input.minutes, "minutes", BACKDROP_MINUTES.min, BACKDROP_MINUTES.max, errors, true);
+    if (action) out = { type, action, minutes, ttl_s, request_id };
   } else if (type === "blackout" || type === "resume") {
     common([]);
     out = { type, request_id };
   } else {
-    errors.push("type: must be play, event, idle, blackout or resume");
+    errors.push("type: must be play, event, idle, backdrop, blackout or resume");
   }
   return errors.length || !out ? { ok: false, errors } : { ok: true, value: out };
 }
@@ -450,7 +601,7 @@ export function validateSceneRequest(input: unknown): Result<SceneRequest> {
 
 export interface DeviceCommand {
   id: string;
-  type: "play" | "idle";
+  type: "play" | "idle" | "backdrop"; // backdrop: reaction is green, food, stop or unlock, cycles is the minutes to play
   reaction: string | null;
   speed: number;
   cycles: number;
@@ -469,6 +620,8 @@ export interface DeviceConfig {
   /** size is 1 or 2; auto_size tells current firmware to pick the size itself. Older firmware ignores
    *  auto_size and expects size 1 or 2 plus a "position", so both are still sent (backward compatible). */
   text: { enabled: boolean; message: string; color: Hex; size: number; position: string; auto_size: boolean };
+  /** The Mallow world. Absent for older servers; old firmware ignores it. raining comes from the weather feed. */
+  world: { enabled: boolean; seed: number; accessory_color: Hex; raining: boolean; backgrounds: boolean; mallows: MallowSetting[] };
   command: DeviceCommand | null;
   blackout: boolean;
   poll_interval_s: number;
@@ -480,7 +633,7 @@ export function effectiveColors(s: Settings): Colors {
   return { ...s.colors, effects: s.effects_linked ? s.colors.sheep_a : s.colors.effects };
 }
 
-export function buildDeviceConfig(s: Settings, command: DeviceCommand | null, assetVersion: string, nowIso: string): DeviceConfig {
+export function buildDeviceConfig(s: Settings, command: DeviceCommand | null, assetVersion: string, nowIso: string, raining = false): DeviceConfig {
   return {
     schema_version: SCHEMA_VERSION,
     revision: s.revision,
@@ -490,12 +643,47 @@ export function buildDeviceConfig(s: Settings, command: DeviceCommand | null, as
     ambient: s.ambient,
     enabled_reactions: REACTION_IDS.filter((id) => s.reactions[id].enabled),
     text: { enabled: s.text.enabled, message: s.text.message, color: s.text.color, size: s.text.size === AUTO_SIZE ? 1 : s.text.size, position: "bottom", auto_size: s.text.size === AUTO_SIZE },
+    world: { enabled: s.world.enabled, seed: s.world.seed, accessory_color: s.world.accessory_color, raining, backgrounds: s.world.backgrounds, mallows: s.world.mallows.map((m) => ({ id: m.id, name: m.name, color: m.color })) },
     command,
     blackout: s.blackout,
     poll_interval_s: TIMING.poll,
     heartbeat_interval_s: TIMING.heartbeat,
     server_time: nowIso,
   };
+}
+
+/** What the board reports about where everyone is, about every two seconds. Never trusted for anything but drawing the mirror. */
+export interface WorldSnapshot {
+  t: number; // the board's world clock in ms (also fixes where the rain falls)
+  r: boolean; // raining
+  bd: "green" | "food" | null; // backdrop on the panels
+  a: { id: string; x: number; y: number; face: 1 | -1; st: number; clip: string; fi: number; ft: number }[];
+}
+const CLIP_NAMES: readonly string[] = Object.keys(mallowAssets.animations);
+export function validateWorldSnapshot(input: unknown): Result<WorldSnapshot> {
+  const errors: string[] = [];
+  if (!isObj(input)) return { ok: false, errors: ["body must be an object"] };
+  unknownKeys(input, ["t", "r", "bd", "a"], "", errors);
+  const t = num(input.t, "t", 0, 4294967295, errors, true);
+  if (typeof input.r !== "boolean") errors.push("r: must be a boolean");
+  if (input.bd !== null && input.bd !== "green" && input.bd !== "food") errors.push("bd: green, food or null");
+  const a: WorldSnapshot["a"] = [];
+  if (!Array.isArray(input.a) || input.a.length > MAX_MALLOWS) errors.push(`a: array of at most ${MAX_MALLOWS}`);
+  else
+    input.a.forEach((row, i) => {
+      if (!Array.isArray(row) || row.length !== 8) return void errors.push(`a[${i}]: eight values`);
+      const [id, x, y, face, st, clip, fi, ft] = row;
+      if (typeof id !== "string" || !MALLOW_ID.test(id)) errors.push(`a[${i}].id`);
+      if (typeof x !== "number" || !Number.isInteger(x) || x < -20 || x > 84) errors.push(`a[${i}].x`);
+      if (typeof y !== "number" || !Number.isInteger(y) || y < -20 || y > 84) errors.push(`a[${i}].y`);
+      if (face !== 1 && face !== -1) errors.push(`a[${i}].face`);
+      if (typeof st !== "number" || !Number.isInteger(st) || st < 0 || st > 8) errors.push(`a[${i}].state`);
+      if (typeof clip !== "string" || !CLIP_NAMES.includes(clip)) errors.push(`a[${i}].clip`);
+      if (typeof fi !== "number" || !Number.isInteger(fi) || fi < 0 || fi > 63) errors.push(`a[${i}].frame`);
+      if (typeof ft !== "number" || !Number.isInteger(ft) || ft < 0 || ft > 5000) errors.push(`a[${i}].ms`);
+      if (!errors.length) a.push({ id: id as string, x: x as number, y: y as number, face: face as 1 | -1, st: st as number, clip: clip as string, fi: fi as number, ft: ft as number });
+    });
+  return errors.length ? { ok: false, errors } : { ok: true, value: { t: t as number, r: input.r as boolean, bd: input.bd as WorldSnapshot["bd"], a } };
 }
 
 export interface Heartbeat {
@@ -512,6 +700,12 @@ export interface Heartbeat {
   free_ram?: number;
   rssi?: number;
   simulated?: boolean;
+  mode?: "world" | "classic";
+  mallows?: number;
+  time_synced?: boolean;
+  takeover?: "green" | "food" | null;
+  backgrounds?: "on" | "off" | "locked" | "fault"; // whether full-panel gradients can play (locked = the board restarted while one was on)
+  backdrop?: "green" | "food" | null; // what is actually on the panels
 }
 
 export function validateHeartbeat(input: unknown): Result<Heartbeat> {
@@ -519,7 +713,7 @@ export function validateHeartbeat(input: unknown): Result<Heartbeat> {
   if (!isObj(input)) return { ok: false, errors: ["body must be an object"] };
   unknownKeys(
     input,
-    ["fw_version", "asset_version", "config_revision", "last_command_id", "reaction", "state", "blackout", "brightness_permille", "effective_cap_permille", "uptime_s", "free_ram", "rssi", "simulated"],
+    ["fw_version", "asset_version", "config_revision", "last_command_id", "reaction", "state", "blackout", "brightness_permille", "effective_cap_permille", "uptime_s", "free_ram", "rssi", "simulated", "mode", "mallows", "time_synced", "takeover", "backgrounds", "backdrop"],
     "",
     errors,
   );
@@ -564,6 +758,27 @@ export function validateHeartbeat(input: unknown): Result<Heartbeat> {
   };
   if ("free_ram" in input) out.free_ram = num(input.free_ram, "free_ram", 0, 1e9, errors, true);
   if ("rssi" in input) out.rssi = num(input.rssi, "rssi", -150, 0, errors, true);
+  if ("mode" in input) {
+    if (input.mode !== "world" && input.mode !== "classic") errors.push("mode: world or classic");
+    else out.mode = input.mode;
+  }
+  if ("mallows" in input) out.mallows = num(input.mallows, "mallows", 0, MAX_MALLOWS, errors, true);
+  if ("time_synced" in input) {
+    if (typeof input.time_synced !== "boolean") errors.push("time_synced: must be a boolean");
+    else out.time_synced = input.time_synced;
+  }
+  if ("takeover" in input) {
+    if (input.takeover !== null && input.takeover !== "green" && input.takeover !== "food") errors.push("takeover: green, food or null");
+    else out.takeover = input.takeover as "green" | "food" | null;
+  }
+  if ("backgrounds" in input) {
+    if (input.backgrounds !== "on" && input.backgrounds !== "off" && input.backgrounds !== "locked" && input.backgrounds !== "fault") errors.push("backgrounds: on, off, locked or fault");
+    else out.backgrounds = input.backgrounds;
+  }
+  if ("backdrop" in input) {
+    if (input.backdrop !== null && input.backdrop !== "green" && input.backdrop !== "food") errors.push("backdrop: green, food or null");
+    else out.backdrop = input.backdrop as "green" | "food" | null;
+  }
   if ("simulated" in input) {
     if (typeof input.simulated !== "boolean") errors.push("simulated: must be a boolean");
     else out.simulated = input.simulated;

@@ -9,6 +9,7 @@ import {
   validateSettingsPatch,
   type DeviceCommand,
   type Heartbeat,
+  type WorldSnapshot,
   type Settings,
   type SettingsPatch,
 } from "../schema";
@@ -43,6 +44,7 @@ function summarize(patch: SettingsPatch): string {
 
 export class FileRepository implements Repository {
   private state: State;
+  private world: { snapshot: WorldSnapshot; received_at: number } | null = null;
   private device: DeviceRecord | null = null; // in memory on purpose: "online" must come from a real heartbeat
   private chain: Promise<unknown> = Promise.resolve();
   /** Set when the state file was unreadable at start (a copy was kept next to it). */
@@ -62,6 +64,7 @@ export class FileRepository implements Repository {
         if (raw?.version !== 1 || !raw.settings || !Array.isArray(raw.history) || !Array.isArray(raw.commands)) throw new Error("bad shape");
         // Re-validate settings against the current schema; anything outside it is dropped to defaults.
         const base = defaultSettings();
+        if (raw.settings.world === undefined) base.world.enabled = false; // a state file from before the Mallow world keeps its classic sheep until the first Mallow joins
         const { schema_version: _a, revision, updated_at, blackout, ...editableRaw } = raw.settings;
         const v = validateSettingsPatch(editableRaw);
         const merged = v.ok ? applyPatch(base, v.value) : null;
@@ -236,8 +239,8 @@ export class FileRepository implements Repository {
         const existing = this.state.commands.find((c) => c.request_id === input.request_id);
         if (existing) return { command: { ...existing }, replayed: true };
       }
-      if (input.type === "play" || input.type === "idle") {
-        for (const c of this.state.commands) if ((c.status === "queued" || c.status === "delivered") && (c.type === "play" || c.type === "idle")) c.status = "superseded";
+      if (input.type === "play" || input.type === "idle" || input.type === "backdrop") {
+        for (const c of this.state.commands) if ((c.status === "queued" || c.status === "delivered") && (c.type === "play" || c.type === "idle" || c.type === "backdrop")) c.status = "superseded";
       }
       const command: Command = {
         id: randomUUID(),
@@ -281,7 +284,7 @@ export class FileRepository implements Repository {
     return this.run((): DeviceCommand | null => {
       const changed = this.expire(now);
       let found: Command | null = null;
-      for (const c of this.state.commands) if ((c.type === "play" || c.type === "idle") && (c.status === "queued" || c.status === "delivered")) found = c;
+      for (const c of this.state.commands) if ((c.type === "play" || c.type === "idle" || c.type === "backdrop") && (c.status === "queued" || c.status === "delivered")) found = c;
       let write = changed;
       if (found && found.status === "queued") {
         found.status = "delivered";
@@ -290,8 +293,18 @@ export class FileRepository implements Repository {
       }
       if (write) this.persist();
       if (!found) return null;
-      return { id: found.id, type: found.type as "play" | "idle", reaction: found.reaction, speed: found.speed, cycles: found.cycles, hold: found.hold, expires_at: found.expires_at, requires_revision: found.settings_revision };
+      return { id: found.id, type: found.type as "play" | "idle" | "backdrop", reaction: found.reaction, speed: found.speed, cycles: found.cycles, hold: found.hold, expires_at: found.expires_at, requires_revision: found.settings_revision };
     });
+  }
+
+  recordWorld(snapshot: WorldSnapshot, now: number) {
+    return this.run(() => {
+      this.world = { snapshot, received_at: now };
+    });
+  }
+
+  getWorld() {
+    return this.run(() => (this.world ? { snapshot: JSON.parse(JSON.stringify(this.world.snapshot)) as WorldSnapshot, received_at: this.world.received_at } : null));
   }
 
   recordHeartbeat(hb: Heartbeat, now: number) {
@@ -299,7 +312,7 @@ export class FileRepository implements Repository {
       this.device = { ...hb, received_at: now };
       let changed = this.expire(now);
       for (const c of this.state.commands) {
-        if ((c.type === "play" || c.type === "idle") && hb.last_command_id === c.id && (c.status === "queued" || c.status === "delivered")) {
+        if ((c.type === "play" || c.type === "idle" || c.type === "backdrop") && hb.last_command_id === c.id && (c.status === "queued" || c.status === "delivered")) {
           c.status = "applied";
           c.applied_at = iso(now);
           changed = true;

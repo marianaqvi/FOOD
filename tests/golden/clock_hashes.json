@@ -1,0 +1,22 @@
+{
+ "every": "7m13s",
+ "hash": 3342362783,
+ "march_hash": 2386089846,
+ "march_samples": 37029,
+ "next_hash": 2271512869,
+ "next_samples": 689,
+ "range": [
+  1767225600000,
+  1830297600000
+ ],
+ "samples": 145663,
+ "spot": {
+  "bst_summer_noon": "1784113200000|2026-7-15 12:0:0 wd2 off60|a100|active|food:180",
+  "clocks_back": "1792889999000|2026-10-25 1:59:59 wd6 off60|a20|weekend|-",
+  "clocks_back_after": "1792890000000|2026-10-25 1:0:0 wd6 off0|a20|weekend|-",
+  "clocks_forward": "1774745999000|2026-3-29 0:59:59 wd6 off0|a20|weekend|-",
+  "clocks_forward_after": "1774746000000|2026-3-29 2:0:0 wd6 off60|a20|weekend|-",
+  "monday_9_14_30": "1796634870000|2026-12-7 9:14:30 wd0 off0|a52|waking|-",
+  "saturday": "1796472000000|2026-12-5 12:0:0 wd5 off0|a20|weekend|-"
+ }
+}

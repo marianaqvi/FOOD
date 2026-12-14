@@ -9,6 +9,9 @@
 #   - Wifi: non-blocking connect with backoff; reconnects by itself.
 #   - NetClient: poll /api/device/config about every 2 s and POST /api/device/heartbeat about every
 #     15 s (and promptly when something changed), with exponential backoff plus jitter on failure.
+#     Optionally POST /api/device/world (a small picture of where everyone is) about every 2 s so the
+#     control room can show what the display is really doing. That report is best effort: when it fails
+#     the client just tries later and never backs off the config poll or the heartbeat.
 #
 # Hostnames: resolution (getaddrinfo) can block. Use an IP address for the LAN proof of concept;
 # the result is cached for the life of the client.
@@ -313,8 +316,11 @@ class NetClient:
         self.rand = rand or (lambda n: 0)
         self.poll_ms = 2000
         self.hb_ms = 15000
+        self.state_ms = 2000
+        self.state_payload = None  # optional callable returning a dict (or None to skip this time)
         self.next_poll = None
         self.next_hb = None
+        self.next_state = None
         self.hb_dirty = True
         self.pending = None
         self.fails = 0
@@ -345,6 +351,9 @@ class NetClient:
     def _complete(self, now):
         status, body, err = self.http.result
         kind, self.pending = self.pending, None
+        if kind == "state":  # best effort: never counts as a link failure
+            self.next_state = self.clock.add(now, self.state_ms if (not err and status == 200) else 10000)
+            return
         if err or status != 200:
             self._fail(now, kind, err or "HTTP %s" % (status,))
             return
@@ -385,6 +394,14 @@ class NetClient:
             self.pending = "config"
             self.requests += 1
             self.http.start("GET", "/api/device/config")
+        elif self.state_payload is not None and self._due(self.next_state, now):
+            snap = self.state_payload()
+            if snap is None:
+                self.next_state = self.clock.add(now, self.state_ms)
+                return
+            self.pending = "state"
+            self.requests += 1
+            self.http.start("POST", "/api/device/world", json.dumps(snap))
         else:
             return
         if not self.http.busy:  # failed instantly (e.g. connect error)

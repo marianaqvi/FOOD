@@ -1,0 +1,1589 @@
+{
+  "schema_version": 1,
+  "character": "Mallow",
+  "source": "Approved Mallow idle from conversation; new hand-authored reaction frames, not legacy sheep masks.",
+  "body_size": [
+    9,
+    9
+  ],
+  "default_color": "#F0F5F1",
+  "anchor": [
+    4,
+    8
+  ],
+  "max_agents": 4,
+  "canvas": [
+    64,
+    64
+  ],
+  "text_exclusion": {
+    "x_min": 10,
+    "x_max": 53,
+    "y_min": 24,
+    "y_max": 39,
+    "inclusive": true
+  },
+  "mask_encoding": "9 row strings of 9 ASCII bits; 1=character color (or off/black in gradient mode), 0=transparent. Effects use variable-size masks.",
+  "coordinate_convention": "logical x right, y down; frame body offsets and effect offsets relative to unshifted top-left origin; effects move with body offset; mirror entire pose/effect group around anchor for left-facing wave.",
+  "poses": {
+    "idle": [
+      "100000001",
+      "110101011",
+      "011111110",
+      "111111111",
+      "110111011",
+      "110111011",
+      "111101111",
+      "011111110",
+      "001000100"
+    ],
+    "blink": [
+      "100000001",
+      "110101011",
+      "011111110",
+      "111111111",
+      "100111001",
+      "111111111",
+      "111101111",
+      "011111110",
+      "001000100"
+    ],
+    "walk_a": [
+      "100000001",
+      "110101011",
+      "011111110",
+      "111111111",
+      "110111011",
+      "110111011",
+      "111101111",
+      "011111110",
+      "010001000"
+    ],
+    "walk_b": [
+      "100000001",
+      "110101011",
+      "011111110",
+      "111111111",
+      "110111011",
+      "110111011",
+      "111101111",
+      "011111110",
+      "000100010"
+    ],
+    "happy": [
+      "100000001",
+      "110101011",
+      "011111110",
+      "110111011",
+      "101010101",
+      "111111111",
+      "111000111",
+      "011111110",
+      "001000100"
+    ],
+    "surprise": [
+      "100000001",
+      "110101011",
+      "011111110",
+      "110111011",
+      "110111011",
+      "111111111",
+      "111101111",
+      "011111110",
+      "010000010"
+    ],
+    "sleep": [
+      "000000000",
+      "000000000",
+      "100000001",
+      "110101011",
+      "011111110",
+      "100111001",
+      "111111111",
+      "011111110",
+      "001101100"
+    ],
+    "sleep_deep": [
+      "000000000",
+      "000000000",
+      "000000000",
+      "100000001",
+      "110101011",
+      "100111001",
+      "111111111",
+      "011111110",
+      "001101100"
+    ],
+    "squash": [
+      "000000000",
+      "000000000",
+      "100000001",
+      "110101011",
+      "111111111",
+      "110111011",
+      "111101111",
+      "111111111",
+      "010000010"
+    ],
+    "stretch": [
+      "100000001",
+      "110101011",
+      "001111100",
+      "011111110",
+      "010111010",
+      "010111010",
+      "011101110",
+      "001111100",
+      "001000100"
+    ],
+    "wave_up": [
+      "100000001",
+      "110101011",
+      "011111110",
+      "111111111",
+      "110111011",
+      "110111011",
+      "111101111",
+      "011111110",
+      "001000100"
+    ],
+    "wave_side": [
+      "100000001",
+      "110101011",
+      "011111110",
+      "111111110",
+      "110111011",
+      "110111011",
+      "111101110",
+      "011111110",
+      "001000100"
+    ],
+    "bored": [
+      "100000001",
+      "110101011",
+      "011111110",
+      "111111111",
+      "100111001",
+      "111111111",
+      "111000111",
+      "011111110",
+      "001000100"
+    ],
+    "look_left": [
+      "100000001",
+      "110101011",
+      "011111110",
+      "111111111",
+      "101110111",
+      "101110111",
+      "111011111",
+      "011111110",
+      "001000100"
+    ],
+    "look_right": [
+      "100000001",
+      "110101011",
+      "011111110",
+      "111111111",
+      "111011101",
+      "111011101",
+      "111110111",
+      "011111110",
+      "001000100"
+    ],
+    "dance_a": [
+      "100000001",
+      "110101011",
+      "011111110",
+      "110111011",
+      "101010101",
+      "111111111",
+      "111000111",
+      "011111110",
+      "010000100"
+    ],
+    "dance_b": [
+      "100000001",
+      "110101011",
+      "011111110",
+      "110111011",
+      "101010101",
+      "111111111",
+      "111000111",
+      "011111110",
+      "001000010"
+    ],
+    "clap_a": [
+      "100000001",
+      "110101011",
+      "011111110",
+      "111111111",
+      "110111011",
+      "110111011",
+      "110101011",
+      "011111110",
+      "001000100"
+    ],
+    "clap_b": [
+      "100000001",
+      "110101011",
+      "011111110",
+      "111111111",
+      "110111011",
+      "110111011",
+      "111101111",
+      "011111110",
+      "001000100"
+    ]
+  },
+  "effects": {
+    "z_small": {
+      "offset": [
+        8,
+        -2
+      ],
+      "rows": [
+        "111",
+        "010",
+        "111"
+      ],
+      "pixels": 7
+    },
+    "z_high": {
+      "offset": [
+        9,
+        -5
+      ],
+      "rows": [
+        "111",
+        "001",
+        "010",
+        "100",
+        "111"
+      ],
+      "pixels": 9
+    },
+    "wave_high": {
+      "offset": [
+        9,
+        0
+      ],
+      "rows": [
+        "001",
+        "010",
+        "110",
+        "100"
+      ],
+      "pixels": 5
+    },
+    "wave_low": {
+      "offset": [
+        9,
+        3
+      ],
+      "rows": [
+        "100",
+        "110",
+        "001"
+      ],
+      "pixels": 4
+    },
+    "spark": {
+      "offset": [
+        9,
+        -2
+      ],
+      "rows": [
+        "010",
+        "111",
+        "010"
+      ],
+      "pixels": 5
+    },
+    "heart": {
+      "offset": [
+        9,
+        -2
+      ],
+      "rows": [
+        "101",
+        "111",
+        "010"
+      ],
+      "pixels": 6
+    },
+    "thought": {
+      "offset": [
+        9,
+        -3
+      ],
+      "rows": [
+        "010",
+        "101",
+        "010",
+        "000",
+        "100"
+      ],
+      "pixels": 5
+    },
+    "umbrella": {
+      "offset": [
+        1,
+        -4
+      ],
+      "rows": [
+        "0011100",
+        "0100010",
+        "1111111",
+        "0001000"
+      ],
+      "pixels": 13
+    },
+    "sun": {
+      "offset": [
+        9,
+        -3
+      ],
+      "rows": [
+        "01010",
+        "00100",
+        "11111",
+        "00100",
+        "01010"
+      ],
+      "pixels": 11
+    },
+    "cloud": {
+      "offset": [
+        8,
+        -4
+      ],
+      "rows": [
+        "001100",
+        "011110",
+        "111111"
+      ],
+      "pixels": 12
+    },
+    "party": {
+      "offset": [
+        3,
+        -3
+      ],
+      "rows": [
+        "00100",
+        "01110",
+        "11111"
+      ],
+      "pixels": 9
+    },
+    "snow": {
+      "offset": [
+        9,
+        -2
+      ],
+      "rows": [
+        "101",
+        "010",
+        "101"
+      ],
+      "pixels": 5
+    },
+    "moon": {
+      "offset": [
+        9,
+        -3
+      ],
+      "rows": [
+        "011",
+        "100",
+        "100",
+        "011"
+      ],
+      "pixels": 6
+    },
+    "note": {
+      "offset": [
+        10,
+        1
+      ],
+      "rows": [
+        "011",
+        "010",
+        "110"
+      ],
+      "pixels": 5
+    },
+    "clap": {
+      "offset": [
+        -3,
+        3
+      ],
+      "rows": [
+        "010",
+        "100",
+        "010"
+      ],
+      "pixels": 3
+    }
+  },
+  "animations": {
+    "idle": {
+      "description": "Breathe and blink at irregular intervals.",
+      "loop": true,
+      "frames": [
+        {
+          "pose": "idle",
+          "duration_ms": 900,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [],
+          "union_pixels": 55
+        },
+        {
+          "pose": "blink",
+          "duration_ms": 150,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [],
+          "union_pixels": 55
+        },
+        {
+          "pose": "idle",
+          "duration_ms": 1050,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [],
+          "union_pixels": 55
+        }
+      ],
+      "max_union_pixels": 55
+    },
+    "walk": {
+      "description": "Alternate feet; navigation controls translation, not this clip.",
+      "loop": true,
+      "frames": [
+        {
+          "pose": "walk_a",
+          "duration_ms": 150,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [],
+          "union_pixels": 55
+        },
+        {
+          "pose": "walk_b",
+          "duration_ms": 150,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [],
+          "union_pixels": 55
+        }
+      ],
+      "max_union_pixels": 55
+    },
+    "wake": {
+      "description": "Rise from a low sleeping pose, stretch and settle.",
+      "loop": false,
+      "frames": [
+        {
+          "pose": "sleep",
+          "duration_ms": 450,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [
+            "z_small"
+          ],
+          "union_pixels": 47
+        },
+        {
+          "pose": "squash",
+          "duration_ms": 150,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [],
+          "union_pixels": 43
+        },
+        {
+          "pose": "stretch",
+          "duration_ms": 300,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [],
+          "union_pixels": 43
+        },
+        {
+          "pose": "surprise",
+          "duration_ms": 150,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [],
+          "union_pixels": 55
+        },
+        {
+          "pose": "idle",
+          "duration_ms": 450,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [],
+          "union_pixels": 55
+        }
+      ],
+      "max_union_pixels": 55
+    },
+    "arrive": {
+      "description": "Walk in from an edge, pause, wave; existing neighbours greet back.",
+      "loop": false,
+      "frames": [
+        {
+          "pose": "walk_a",
+          "duration_ms": 150,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [],
+          "union_pixels": 55
+        },
+        {
+          "pose": "walk_b",
+          "duration_ms": 150,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [],
+          "union_pixels": 55
+        },
+        {
+          "pose": "walk_a",
+          "duration_ms": 150,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [],
+          "union_pixels": 55
+        },
+        {
+          "pose": "walk_b",
+          "duration_ms": 150,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [],
+          "union_pixels": 55
+        },
+        {
+          "pose": "idle",
+          "duration_ms": 300,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [],
+          "union_pixels": 55
+        },
+        {
+          "pose": "wave_side",
+          "duration_ms": 150,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [
+            "wave_low"
+          ],
+          "union_pixels": 57
+        },
+        {
+          "pose": "wave_up",
+          "duration_ms": 150,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [
+            "wave_high"
+          ],
+          "union_pixels": 60
+        },
+        {
+          "pose": "wave_side",
+          "duration_ms": 150,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [
+            "wave_low"
+          ],
+          "union_pixels": 57
+        },
+        {
+          "pose": "happy",
+          "duration_ms": 450,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [],
+          "union_pixels": 51
+        }
+      ],
+      "max_union_pixels": 60
+    },
+    "weather_rain": {
+      "description": "Umbrella above the head; rain is a separate world layer.",
+      "loop": true,
+      "frames": [
+        {
+          "pose": "walk_a",
+          "duration_ms": 150,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [
+            "umbrella"
+          ],
+          "union_pixels": 68
+        },
+        {
+          "pose": "walk_b",
+          "duration_ms": 150,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [
+            "umbrella"
+          ],
+          "union_pixels": 68
+        },
+        {
+          "pose": "idle",
+          "duration_ms": 450,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [
+            "umbrella"
+          ],
+          "union_pixels": 68
+        }
+      ],
+      "max_union_pixels": 68
+    },
+    "weather_sun": {
+      "description": "Look up, smile and bounce; optional brief sun sparkle.",
+      "loop": false,
+      "frames": [
+        {
+          "pose": "look_right",
+          "duration_ms": 300,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [
+            "sun"
+          ],
+          "union_pixels": 66
+        },
+        {
+          "pose": "happy",
+          "duration_ms": 150,
+          "body_offset": [
+            0,
+            -1
+          ],
+          "effects": [],
+          "union_pixels": 51
+        },
+        {
+          "pose": "idle",
+          "duration_ms": 450,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [],
+          "union_pixels": 55
+        }
+      ],
+      "max_union_pixels": 66
+    },
+    "weather_cloud": {
+      "description": "Quiet glance up at the passing cloud.",
+      "loop": false,
+      "frames": [
+        {
+          "pose": "look_right",
+          "duration_ms": 450,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [
+            "cloud"
+          ],
+          "union_pixels": 67
+        },
+        {
+          "pose": "blink",
+          "duration_ms": 150,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [],
+          "union_pixels": 55
+        },
+        {
+          "pose": "idle",
+          "duration_ms": 450,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [],
+          "union_pixels": 55
+        }
+      ],
+      "max_union_pixels": 67
+    },
+    "celebrate": {
+      "description": "Anticipation, lift, airborne smile, soft landing.",
+      "loop": false,
+      "frames": [
+        {
+          "pose": "squash",
+          "duration_ms": 150,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [],
+          "union_pixels": 43
+        },
+        {
+          "pose": "stretch",
+          "duration_ms": 150,
+          "body_offset": [
+            0,
+            -1
+          ],
+          "effects": [],
+          "union_pixels": 43
+        },
+        {
+          "pose": "happy",
+          "duration_ms": 150,
+          "body_offset": [
+            0,
+            -2
+          ],
+          "effects": [
+            "spark"
+          ],
+          "union_pixels": 56
+        },
+        {
+          "pose": "happy",
+          "duration_ms": 150,
+          "body_offset": [
+            0,
+            -1
+          ],
+          "effects": [],
+          "union_pixels": 51
+        },
+        {
+          "pose": "squash",
+          "duration_ms": 150,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [],
+          "union_pixels": 43
+        },
+        {
+          "pose": "idle",
+          "duration_ms": 300,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [],
+          "union_pixels": 55
+        }
+      ],
+      "max_union_pixels": 56
+    },
+    "birthday": {
+      "description": "A temporary party hat and happy hops.",
+      "loop": false,
+      "frames": [
+        {
+          "pose": "idle",
+          "duration_ms": 300,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [
+            "party"
+          ],
+          "union_pixels": 64
+        },
+        {
+          "pose": "squash",
+          "duration_ms": 150,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [
+            "party"
+          ],
+          "union_pixels": 52
+        },
+        {
+          "pose": "happy",
+          "duration_ms": 150,
+          "body_offset": [
+            0,
+            -1
+          ],
+          "effects": [
+            "party"
+          ],
+          "union_pixels": 60
+        },
+        {
+          "pose": "squash",
+          "duration_ms": 150,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [
+            "party"
+          ],
+          "union_pixels": 52
+        },
+        {
+          "pose": "happy",
+          "duration_ms": 450,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [
+            "party"
+          ],
+          "union_pixels": 60
+        }
+      ],
+      "max_union_pixels": 64
+    },
+    "sleep": {
+      "description": "Slow, low breathing with drifting Z symbols.",
+      "loop": true,
+      "frames": [
+        {
+          "pose": "sleep",
+          "duration_ms": 600,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [
+            "z_small"
+          ],
+          "union_pixels": 47
+        },
+        {
+          "pose": "sleep_deep",
+          "duration_ms": 600,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [
+            "z_high"
+          ],
+          "union_pixels": 42
+        },
+        {
+          "pose": "sleep",
+          "duration_ms": 600,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [],
+          "union_pixels": 40
+        }
+      ],
+      "max_union_pixels": 47
+    },
+    "wave": {
+      "description": "Distinct arm-like pixel gesture and alternating signal arcs.",
+      "loop": false,
+      "frames": [
+        {
+          "pose": "look_right",
+          "duration_ms": 150,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [],
+          "union_pixels": 55
+        },
+        {
+          "pose": "wave_side",
+          "duration_ms": 150,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [
+            "wave_low"
+          ],
+          "union_pixels": 57
+        },
+        {
+          "pose": "wave_up",
+          "duration_ms": 150,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [
+            "wave_high"
+          ],
+          "union_pixels": 60
+        },
+        {
+          "pose": "wave_side",
+          "duration_ms": 150,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [
+            "wave_low"
+          ],
+          "union_pixels": 57
+        },
+        {
+          "pose": "wave_up",
+          "duration_ms": 150,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [
+            "wave_high"
+          ],
+          "union_pixels": 60
+        },
+        {
+          "pose": "happy",
+          "duration_ms": 300,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [],
+          "union_pixels": 51
+        }
+      ],
+      "max_union_pixels": 60
+    },
+    "dance": {
+      "description": "Two-step bounce; alternate feet and small music note.",
+      "loop": true,
+      "frames": [
+        {
+          "pose": "squash",
+          "duration_ms": 150,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [],
+          "union_pixels": 43
+        },
+        {
+          "pose": "dance_a",
+          "duration_ms": 150,
+          "body_offset": [
+            0,
+            -1
+          ],
+          "effects": [
+            "note"
+          ],
+          "union_pixels": 56
+        },
+        {
+          "pose": "happy",
+          "duration_ms": 150,
+          "body_offset": [
+            0,
+            -2
+          ],
+          "effects": [],
+          "union_pixels": 51
+        },
+        {
+          "pose": "squash",
+          "duration_ms": 150,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [],
+          "union_pixels": 43
+        },
+        {
+          "pose": "dance_b",
+          "duration_ms": 150,
+          "body_offset": [
+            0,
+            -1
+          ],
+          "effects": [
+            "note"
+          ],
+          "union_pixels": 56
+        },
+        {
+          "pose": "idle",
+          "duration_ms": 150,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [],
+          "union_pixels": 55
+        }
+      ],
+      "max_union_pixels": 56
+    },
+    "bored": {
+      "description": "Slow blink, slumped body and sideways glance.",
+      "loop": false,
+      "frames": [
+        {
+          "pose": "bored",
+          "duration_ms": 600,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [],
+          "union_pixels": 53
+        },
+        {
+          "pose": "look_left",
+          "duration_ms": 300,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [],
+          "union_pixels": 55
+        },
+        {
+          "pose": "squash",
+          "duration_ms": 450,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [],
+          "union_pixels": 43
+        },
+        {
+          "pose": "idle",
+          "duration_ms": 300,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [],
+          "union_pixels": 55
+        }
+      ],
+      "max_union_pixels": 55
+    },
+    "clap": {
+      "description": "Hands close and open; optional tiny contact rays.",
+      "loop": false,
+      "frames": [
+        {
+          "pose": "clap_a",
+          "duration_ms": 150,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [],
+          "union_pixels": 53
+        },
+        {
+          "pose": "clap_b",
+          "duration_ms": 150,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [
+            "clap"
+          ],
+          "union_pixels": 58
+        },
+        {
+          "pose": "clap_a",
+          "duration_ms": 150,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [],
+          "union_pixels": 53
+        },
+        {
+          "pose": "clap_b",
+          "duration_ms": 150,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [
+            "clap"
+          ],
+          "union_pixels": 58
+        },
+        {
+          "pose": "happy",
+          "duration_ms": 300,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [],
+          "union_pixels": 51
+        }
+      ],
+      "max_union_pixels": 58
+    },
+    "launch": {
+      "description": "Surprised anticipation followed by a high bounce.",
+      "loop": false,
+      "frames": [
+        {
+          "pose": "surprise",
+          "duration_ms": 300,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [],
+          "union_pixels": 55
+        },
+        {
+          "pose": "squash",
+          "duration_ms": 150,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [],
+          "union_pixels": 43
+        },
+        {
+          "pose": "stretch",
+          "duration_ms": 150,
+          "body_offset": [
+            0,
+            -1
+          ],
+          "effects": [],
+          "union_pixels": 43
+        },
+        {
+          "pose": "happy",
+          "duration_ms": 150,
+          "body_offset": [
+            0,
+            -2
+          ],
+          "effects": [
+            "spark"
+          ],
+          "union_pixels": 56
+        },
+        {
+          "pose": "squash",
+          "duration_ms": 150,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [],
+          "union_pixels": 43
+        },
+        {
+          "pose": "happy",
+          "duration_ms": 300,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [],
+          "union_pixels": 51
+        }
+      ],
+      "max_union_pixels": 56
+    },
+    "sunset": {
+      "description": "Gradually settle into sleepy posture; optional crescent.",
+      "loop": false,
+      "frames": [
+        {
+          "pose": "bored",
+          "duration_ms": 450,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [
+            "moon"
+          ],
+          "union_pixels": 59
+        },
+        {
+          "pose": "squash",
+          "duration_ms": 450,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [],
+          "union_pixels": 43
+        },
+        {
+          "pose": "sleep",
+          "duration_ms": 600,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [
+            "z_small"
+          ],
+          "union_pixels": 47
+        }
+      ],
+      "max_union_pixels": 59
+    },
+    "christmas": {
+      "description": "Small snowflake, a happy hop; global snow stays separate.",
+      "loop": false,
+      "frames": [
+        {
+          "pose": "look_right",
+          "duration_ms": 300,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [
+            "snow"
+          ],
+          "union_pixels": 60
+        },
+        {
+          "pose": "happy",
+          "duration_ms": 150,
+          "body_offset": [
+            0,
+            -1
+          ],
+          "effects": [],
+          "union_pixels": 51
+        },
+        {
+          "pose": "idle",
+          "duration_ms": 450,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [],
+          "union_pixels": 55
+        }
+      ],
+      "max_union_pixels": 60
+    },
+    "thought": {
+      "description": "Pause and look sideways; a tiny thought bubble.",
+      "loop": false,
+      "frames": [
+        {
+          "pose": "look_left",
+          "duration_ms": 450,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [
+            "thought"
+          ],
+          "union_pixels": 60
+        },
+        {
+          "pose": "look_right",
+          "duration_ms": 450,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [
+            "thought"
+          ],
+          "union_pixels": 60
+        },
+        {
+          "pose": "idle",
+          "duration_ms": 300,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [],
+          "union_pixels": 55
+        }
+      ],
+      "max_union_pixels": 60
+    },
+    "morph": {
+      "description": "Squash, stretch, lift, settle; preserve the bottom-centre anchor.",
+      "loop": false,
+      "frames": [
+        {
+          "pose": "idle",
+          "duration_ms": 300,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [],
+          "union_pixels": 55
+        },
+        {
+          "pose": "squash",
+          "duration_ms": 150,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [],
+          "union_pixels": 43
+        },
+        {
+          "pose": "stretch",
+          "duration_ms": 150,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [],
+          "union_pixels": 43
+        },
+        {
+          "pose": "happy",
+          "duration_ms": 150,
+          "body_offset": [
+            0,
+            -1
+          ],
+          "effects": [],
+          "union_pixels": 51
+        },
+        {
+          "pose": "squash",
+          "duration_ms": 150,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [],
+          "union_pixels": 43
+        },
+        {
+          "pose": "idle",
+          "duration_ms": 300,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [],
+          "union_pixels": 55
+        }
+      ],
+      "max_union_pixels": 55
+    },
+    "greet": {
+      "description": "Two characters face one another, wave and briefly smile.",
+      "loop": false,
+      "frames": [
+        {
+          "pose": "look_right",
+          "duration_ms": 300,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [],
+          "union_pixels": 55
+        },
+        {
+          "pose": "wave_side",
+          "duration_ms": 150,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [
+            "wave_low"
+          ],
+          "union_pixels": 57
+        },
+        {
+          "pose": "wave_up",
+          "duration_ms": 150,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [
+            "wave_high"
+          ],
+          "union_pixels": 60
+        },
+        {
+          "pose": "happy",
+          "duration_ms": 450,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [],
+          "union_pixels": 51
+        }
+      ],
+      "max_union_pixels": 60
+    },
+    "friend": {
+      "description": "Tiny heart appears during a rare friendly encounter.",
+      "loop": false,
+      "frames": [
+        {
+          "pose": "look_right",
+          "duration_ms": 300,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [],
+          "union_pixels": 55
+        },
+        {
+          "pose": "happy",
+          "duration_ms": 450,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [
+            "heart"
+          ],
+          "union_pixels": 57
+        },
+        {
+          "pose": "idle",
+          "duration_ms": 300,
+          "body_offset": [
+            0,
+            0
+          ],
+          "effects": [],
+          "union_pixels": 55
+        }
+      ],
+      "max_union_pixels": 57
+    }
+  },
+  "legacy_reactions": [
+    "idle",
+    "wake",
+    "arrive",
+    "weather_rain",
+    "weather_sun",
+    "weather_cloud",
+    "celebrate",
+    "birthday",
+    "sleep",
+    "wave",
+    "dance",
+    "bored",
+    "clap",
+    "launch",
+    "sunset",
+    "christmas",
+    "thought",
+    "morph"
+  ],
+  "budget": {
+    "idle_pixels": 55,
+    "max_body_pixels": 55,
+    "max_single_agent_frame_pixels": 68,
+    "max_four_bodies": 220,
+    "max_four_full_frames_conservative": 272,
+    "existing_habitat_lit_cap": 281,
+    "existing_extra_text_cap": 120,
+    "existing_rgb_hard_max_permille": 200,
+    "existing_uncalibrated_rgb_sum_cap": 61353,
+    "policy": "Reserve all body and text pixels first; admit accessory and weather pixels only within the remaining limits. If four umbrellas exceed the cap, simplify or omit nonessential effect pixels, not body pixels. Full gradients require a separately measured and approved power profile; disabled by default."
+  }
+}

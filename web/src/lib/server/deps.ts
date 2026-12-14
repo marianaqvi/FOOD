@@ -5,6 +5,7 @@ import { loadEnv } from "./env";
 import { FileRepository } from "./file-repository";
 import type { Deps } from "./handlers";
 import { RateLimiter } from "./rate-limit";
+import { mockWeather, openMeteo } from "./weather";
 
 let cached: Deps | null = null;
 let assetVersionCache: string | null = null;
@@ -26,6 +27,7 @@ export function getDeps(): Deps {
     limiter: new RateLimiter(),
     now: () => Date.now(),
     assetVersion,
+    weather: env.weather === "live" ? openMeteo() : mockWeather(env.weather),
   };
   if (env.mode === "mock") console.log(`[control room] MOCK MODE: no staff login. Device token file: ${join(env.dataDir, "dev-device-token")}`);
   else if (env.problems.length) console.error("[control room] NOT CONFIGURED, refusing requests:", env.problems.join("; "));

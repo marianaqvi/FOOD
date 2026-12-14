@@ -20,6 +20,20 @@ of 0 or 64, a reserved black half, or a text panel beside the sheep.
   text, the aggregate frame budget (now computed on the FINAL composed scene), blackout, offline fallback,
   non-blocking network, streamed animation frames. They are software limits, not measured electrical limits.
 
+## AMENDMENT 2026-12-07 (owner): the Mallow world, and gradients on the panels
+
+The sheep were replaced by Mallow (9 x 9, up to four) in a world with London time, weather and a weekday schedule; see
+`docs/world-v2.md`. The owner asked for the two full-panel gradient videos to be playable on the physical panels on demand
+and on the schedule, and judged the earlier "locked until measured" position over-cautious. Therefore: backgrounds are
+allowed, but never beyond their own ceiling. `firmware/power.py` `BG_PERMILLE` (100, then 200 the same day, always half the
+sprite ceiling) holds every channel of every LED at `BG_MAX_CHANNEL` or below, fades in and out over 2 s, and a marker file
+locks backgrounds after any restart that happens while one is playing. Later the same day the owner found everything too dim and
+the sprite hard cap `HARD_MAX_PERMILLE` went from 200 to 400 and then to 800 (channel 204 of 255), the owner then said the sprites are perfect at 800 but the gradients were far too dim, so the gradient ceiling became a
+POWER fit: each packed video plays at `BG_BUDGET` over its most expensive frame, at most `BG_PERMILLE` 800 (budget 1,000,000 gave
+green 579 and FOOD 419; on the third request it became 1,400,000: green 800, FOOD 587, est. 3.6 A, an experiment guarded by the
+restart lock). The 281 + 120 pixel caps are unchanged and the aggregate budget for sprite frames follows the cap by formula (245,412). Current draw is still UNMEASURED: raise `BG_PERMILLE` only in
+small recorded steps in `docs/test-log.md`.
+
 ## Role and objective
 Act as a senior creative technologist, embedded systems engineer and frontend developer. Build a working interactive reception installation for FOOD Arts & Technology, London, UK. The studio's wider brief describes a slightly enigmatic living sign inspired by L.A. Story, remote web control, validated content, offline playback and later an AI agent. This milestone is ONLY the character habitat and its separate web control room. Text, fonts, AI chat and automated camera/weather integrations are later work. Do not replace the approved sheep designs or expand the scope without approval.
 

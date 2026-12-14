@@ -87,3 +87,31 @@ Firmware expectations for milestone 4: poll every `poll_interval_s`, send a hear
   config still includes `size` 1 or 2, a `position` and `auto_size` so firmware deployed before this change keeps
   accepting configs.
 * `PATCH /api/settings` and `POST /api/commands` are unchanged and still used by the Advanced settings.
+
+
+## Mallow world additions (2026-12-06)
+
+**`GET /api/device/config`** now carries a `world` block (older firmware ignores it):
+
+```json
+"world": {"enabled": true, "seed": 20261204, "accessory_color": "#E8D68F", "raining": false,
+          "mallows": [{"id": "maria-7f3k", "name": "Maria", "color": "#F0F5F1"}]}
+```
+
+`raining` comes from the server's weather feed (Open-Meteo, London; `WEATHER_MOCK=rain|clear` forces it in development).
+The board makes no weather requests. A Mallow that appears in a config after the first one of a boot walks in with
+the join ceremony; a recolour or rename only changes its entry; a Mallow that disappears walks off. While `world.enabled`
+the board runs the world and ignores reaction commands; a text message must fit the 44 px reserved zone.
+
+**`PATCH /api/settings`** accepts `{"patch": {"world": {...}}}`:
+`enabled`, `seed`, `accessory_color`, `mallows` (replace the roster; used by undo) and `ops`, up to eight of
+`{"op":"add","id","name","color"}` (the browser chooses the id, so pressing Join twice adds once; the first add switches the world on),
+`{"op":"update","id","name"?,"color"?}` and `{"op":"remove","id"}`. At most four Mallows, names unique (case-insensitive),
+ids `[a-z0-9-]{1,36}`. Everything goes through the existing revision, conflict, history and undo machinery.
+
+**`GET /api/environment`** (staff): London time (daylight-saving aware), `phase` (asleep, waking, active, winding_down, weekend),
+`activity`, the `takeover` now on (green or FOOD with seconds left), `next` (seconds to the next green and FOOD slots),
+`weather` and `backgrounds_enabled` (always false until the gradient power is measured).
+
+**`POST /api/device/heartbeat`** accepts four optional fields: `mode` (`world` or `classic`), `mallows` (0-4), `time_synced`, `takeover`
+(`green`, `food` or null). `GET /api/status` repeats them under `device`.

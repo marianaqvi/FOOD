@@ -1,0 +1,47 @@
+{
+ "backdrops": {
+  "food": {
+   "board_bytes": 258964,
+   "board_file": "firmware/assets/backdrops/food.bdp",
+   "board_fit_permille": 587,
+   "board_sha256": "4c58c29a075ce786",
+   "board_worst_cost": 2382376,
+   "bytes": 614400,
+   "frames": 50,
+   "mean_cost_full": 2323587,
+   "palette_colours": 207,
+   "quantisation_max_abs_error": 3,
+   "quantisation_mean_abs_error": 1.591,
+   "scale_that_fits_budget_permille": 25,
+   "seconds": 5.0,
+   "sha256": "d6ea9719db5b9ae5",
+   "source": "food-gradient.mp4",
+   "source_sha256": "7f870e4ce735df82",
+   "worst_cost_full": 2381457
+  },
+  "green": {
+   "board_bytes": 233704,
+   "board_file": "firmware/assets/backdrops/green.bdp",
+   "board_fit_permille": 800,
+   "board_sha256": "c3be980780c0f95f",
+   "board_worst_cost": 1725965,
+   "bytes": 1228800,
+   "frames": 100,
+   "mean_cost_full": 1158553,
+   "palette_colours": 197,
+   "quantisation_max_abs_error": 3,
+   "quantisation_mean_abs_error": 1.541,
+   "scale_that_fits_budget_permille": 35,
+   "seconds": 10.0,
+   "sha256": "6f69ab4deec79cc9",
+   "source": "green-gradient.mp4",
+   "source_sha256": "d275ade103c3e1f7",
+   "worst_cost_full": 1727410
+  }
+ },
+ "fps": 10,
+ "frame_budget": 61353,
+ "frame_bytes": 12288,
+ "height": 64,
+ "width": 64
+}

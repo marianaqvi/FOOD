@@ -59,6 +59,61 @@ def text_size(txt):
     return textlayout.AUTO if (txt.get("auto_size") is True or txt.get("size") == 0) else txt["size"]
 
 
+BACKDROP_ACTIONS = ("green", "food", "stop", "unlock")  # type "backdrop": cycles = minutes to play
+WORLD_TEXT_WIDTH = 44  # the reserved text zone is x 10..53: a message never reaches the side corridors
+MAX_MALLOWS = 4
+
+
+def _is_id(v):
+    if not isinstance(v, str) or not (1 <= len(v) <= 36):
+        return False
+    for c in v:
+        if c not in "abcdefghijklmnopqrstuvwxyz0123456789-":
+            return False
+    return True
+
+
+def _printable(v, n):
+    if not isinstance(v, str) or not (1 <= len(v) <= n):
+        return False
+    for c in v:
+        if ord(c) < 32 or ord(c) == 127 or c in "<>":
+            return False
+    return True
+
+
+def validate_world(w):
+    """None if valid, else a short reason. The Mallow world block (optional: absent means the classic sheep)."""
+    if not isinstance(w, dict) or not isinstance(w.get("enabled"), bool):
+        return "world"
+    if not _is_int(w.get("seed"), 0, 4294967295):
+        return "world.seed"
+    if not _is_hex(w.get("accessory_color")):
+        return "world.accessory_color"
+    if not isinstance(w.get("raining"), bool):
+        return "world.raining"
+    if w.get("backgrounds") is not None and not isinstance(w.get("backgrounds"), bool):
+        return "world.backgrounds"
+    ms = w.get("mallows")
+    if not isinstance(ms, list) or len(ms) > MAX_MALLOWS:
+        return "world.mallows"
+    seen = []
+    for m in ms:
+        if not isinstance(m, dict) or not _is_id(m.get("id")) or m.get("id") in seen:
+            return "world.mallows.id"
+        seen.append(m["id"])
+        if not _printable(m.get("name"), 24):
+            return "world.mallows.name"
+        if not _is_hex(m.get("color")):
+            return "world.mallows.color"
+    return None
+
+
+def world_enabled(cfg):
+    w = cfg.get("world")
+    return isinstance(w, dict) and w.get("enabled") is True
+
+
 def validate_command(c):
     """None if valid, else a short reason."""
     if not isinstance(c, dict):
@@ -67,13 +122,17 @@ def validate_command(c):
     if not isinstance(cid, str) or len(cid) != 36:
         return "command id"
     t = c.get("type")
-    if t not in ("play", "idle"):
+    if t not in ("play", "idle", "backdrop"):
         return "command type"
     r = c.get("reaction")
-    if t == "play" and r not in REACTION_IDS:
-        return "command reaction"
-    if r is not None and r not in REACTION_IDS:
-        return "command reaction"
+    if t == "backdrop":
+        if r not in BACKDROP_ACTIONS:
+            return "command reaction"
+    else:
+        if t == "play" and r not in REACTION_IDS:
+            return "command reaction"
+        if r is not None and r not in REACTION_IDS:
+            return "command reaction"
     if not _is_num(c.get("speed"), 0.5, 1.0):
         return "command speed"
     if not _is_int(c.get("cycles"), 1, 20):
@@ -145,9 +204,14 @@ def validate_config(cfg):
             if txt.get("auto_size") is not None and not isinstance(txt.get("auto_size"), bool):
                 return "text auto_size"
             try:
-                textlayout.layout(txt.get("message"), text_size(txt), 64, 64)  # must fit the square canvas
+                # must fit the square canvas; with the Mallow world it must also stay inside the reserved zone
+                textlayout.layout(txt.get("message"), text_size(txt), WORLD_TEXT_WIDTH if world_enabled(cfg) else 64, 64)
             except ValueError:
                 return "text message"
+        if cfg.get("world") is not None:
+            why = validate_world(cfg.get("world"))
+            if why:
+                return why
         cmd = cfg.get("command")
         if cmd is not None:
             why = validate_command(cmd)

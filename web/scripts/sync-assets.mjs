@@ -8,8 +8,13 @@ const here = dirname(fileURLToPath(import.meta.url));
 const repo = resolve(here, "..", "..");
 const jobs = [
   [resolve(repo, "assets/food_sheep_animation_assets.json"), resolve(here, "../public/assets/food_sheep_animation_assets.json")],
+  [resolve(repo, "assets/backdrops/green.bin"), resolve(here, "../public/assets/backdrops/green.bin")],
+  [resolve(repo, "assets/backdrops/food.bin"), resolve(here, "../public/assets/backdrops/food.bin")],
+  [resolve(repo, "assets/backdrops/manifest.json"), resolve(here, "../public/assets/backdrops/manifest.json")],
   [resolve(repo, "shared/limits.json"), resolve(here, "../src/generated/limits.json")],
   [resolve(repo, "shared/font.json"), resolve(here, "../src/generated/font.json")],
+  [resolve(repo, "shared/food_wordmark.json"), resolve(here, "../src/generated/food_wordmark.json")],
+  [resolve(repo, "assets/mallow_sprite_assets.json"), resolve(here, "../src/generated/mallow.json")],
 ];
 for (const [from, to] of jobs) {
   if (!existsSync(from)) {

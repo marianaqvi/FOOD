@@ -15,13 +15,15 @@
 #     the last-known-good config.
 import json
 
+import clockmodel
 import config_store
 import habitat
 import isotime
 import power
 import textlayout
+import worldapp
 
-FW_VERSION = "i75w-0.4"
+FW_VERSION = "i75w-0.5"
 STATUS_FILE = "/net_status.txt"  # last log lines + link state, so a run can be inspected afterwards
 STATUS_EVERY_MS = 30000
 RECENT_MAX = 14
@@ -53,6 +55,11 @@ class App:
         self.wifi_rssi = None
         self.rssi_at = None
         self.layout = habitat.LayoutController(rend.mode)
+        self.timekeeper = clockmodel.TimeKeeper(clock)
+        self.assets_dir = "/assets"  # where backdrops/*.bdp live
+        self.state_dir = ""  # where the background marker files live (the board's root)
+        self.runner = None  # the Mallow world, created when the server enables it
+        self.world_on = False
         self.layout_dirty = False
         self.last_draw = None
         self.last_cur = None
@@ -107,7 +114,19 @@ class App:
         permille = power.clamp_permille(power.HARD_MAX_PERMILLE * cfg["brightness_percent"] // 100)
         self.rend.set_colours((c["sheep_a"], c["sheep_b"], c["effects"]), permille)
         self.player.set_blackout(cfg["blackout"])
+        w = cfg.get("world")
+        want = bool(w) and w["enabled"] and self.rend.mode == "stacked"  # the world needs the 64 x 64 square
+        if want and not self.world_on:
+            self.log("app: Mallow world on")
+        elif self.world_on and not want:
+            self.log("app: Mallow world off, classic sheep")
+            self.player.stop()
+        self.world_on = want
         self._apply_text(cfg.get("text"))
+        if want:
+            if self.runner is None:
+                self.runner = worldapp.WorldRunner(self.rend, self.clock, self.timekeeper, self.log, self.assets_dir, self.state_dir)
+            self.runner.apply(w)
         self.enabled = set(cfg["enabled_reactions"])
         self.ambient = cfg["ambient"]
         self.next_rotate = None
@@ -122,11 +141,19 @@ class App:
         pts = None
         if txt and txt["enabled"]:
             try:
-                pts = textlayout.layout(txt["message"], config_store.text_size(txt), 64, self.rend.canvas_h)
+                if self.world_on:  # inside the reserved zone; nothing else is ever drawn there
+                    pts = worldapp.text_points(txt["message"], config_store.text_size(txt), self.rend.canvas_h)
+                else:
+                    pts = textlayout.layout(txt["message"], config_store.text_size(txt), 64, self.rend.canvas_h)
             except ValueError as e:
                 self.log("app: text not shown (%s)" % (e,))
         self.rend.set_text(pts, txt["color"] if txt else "#F0F5F1")
-        self._retarget()
+        if self.world_on:
+            self.rend.set_text_visible(bool(pts))
+            if self.runner is not None:
+                self.runner.mark_dirty()
+        else:
+            self._retarget()
 
     def _retarget(self):
         """Tell the layout controller what is reserved and what the current reaction needs."""
@@ -146,6 +173,7 @@ class App:
             return False
         if self.net is not None:
             self.net.set_intervals(cfg["poll_interval_s"], cfg["heartbeat_interval_s"])
+        self.timekeeper.set(isotime.parse_iso_ms(cfg["server_time"]))  # London time and the schedule follow the server's clock
         if cfg["revision"] != self.revision:
             self._apply(cfg)
             self.store.note(cfg)
@@ -171,6 +199,26 @@ class App:
         if need is not None and (self.revision or 0) < need:
             self.log("app: command %s waits for settings revision %d" % (cmd["id"][:8], need))
             return  # never play a scene with settings older than the ones it was sent with
+        if self.world_on:
+            self.last_command = cmd["id"]
+            if cmd["type"] == "backdrop" and self.runner is not None:
+                r = cmd["reaction"]
+                if r == "unlock":
+                    self.runner.unlock()
+                elif r == "stop":
+                    self.runner.stop_backdrop()
+                elif self.runner.play_backdrop(r, cmd["cycles"] * 60000):
+                    self.log("app: backdrop %s for %d min [%s]" % (r, cmd["cycles"], cmd["id"][:8]))
+            elif cmd["type"] == "idle" and self.runner is not None:
+                self.runner.stop_backdrop()  # "return to idle" also ends a gradient that was started by hand
+            else:
+                self.log("app: ignoring reaction command %s: the Mallow world runs itself" % cmd["id"][:8])
+            if self.net is not None:
+                self.net.request_heartbeat()
+            return
+        if cmd["type"] == "backdrop":
+            self.log("app: ignoring backdrop command: the Mallow world is off")
+            return
         if self.rend.blackout:
             self.log("app: ignoring command during blackout")
             return
@@ -218,7 +266,22 @@ class App:
             return "fallback"
         if self.rend.blackout:
             return "blackout"
+        if self.world_on:
+            return "idle"
         return "idle" if self.player.cur in (None, "idle") else "playing"
+
+    def world_state(self):
+        """A compact picture of the world for the control room: [id, x, y, face, state, clip, frame, ms in frame] per
+        Mallow, the world's own clock (which also fixes where the rain falls) and which backdrop is showing."""
+        if not self.world_on or self.runner is None or self.runner.world is None:
+            return None
+        w = self.runner.world
+        return {
+            "t": w.t,
+            "r": bool(w.raining),
+            "bd": self.runner.bg_kind if self.runner.bg_level > 0 else None,
+            "a": [[a.id, a.x, a.y, a.face, a.st, a.clip, a.fi, a.ft] for a in w.agents],
+        }
 
     def heartbeat(self):
         hb = {
@@ -233,6 +296,14 @@ class App:
             "effective_cap_permille": power.HARD_MAX_PERMILLE,
             "uptime_s": self.clock.diff(self.clock.ms(), self.booted_at) // 1000,
         }
+        hb["mode"] = "world" if self.world_on else "classic"
+        if self.world_on and self.runner is not None:
+            sm = self.runner.summary()
+            hb["mallows"] = sm["mallows"]
+            hb["time_synced"] = self.timekeeper.base is not None
+            hb["takeover"] = self.runner.takeover[0] if self.runner.takeover else None
+            hb["backgrounds"] = sm["backgrounds"]
+            hb["backdrop"] = sm["backdrop"]
         if gc is not None and hasattr(gc, "mem_free"):
             hb["free_ram"] = gc.mem_free()
         if self.wifi_rssi is not None:
@@ -263,8 +334,11 @@ class App:
             self.layout_dirty = False
 
     def tick(self):
-        drew = self.player.tick()
-        self._layout_tick(drew)
+        if self.world_on and self.runner is not None:
+            self.runner.tick()
+        else:
+            drew = self.player.tick()
+            self._layout_tick(drew)
         if self.net is not None:
             self.net.step()
             now = self.clock.ms()
@@ -272,7 +346,8 @@ class App:
                 self.rssi_at = now
                 self.wifi_rssi = self.net.wifi.rssi() if self.net.wifi.connected else None
         self.store.flush()
-        self._rotate()
+        if not self.world_on:
+            self._rotate()
         self._housekeeping(self.clock.ms())
 
 
@@ -297,6 +372,7 @@ def build(i75, gfx, secrets, lay=("single", (True, True, False)), assets_dir="/a
     wifi = nc.Wifi(wlan, secrets.WIFI_SSID, secrets.WIFI_PASSWORD, clock, log, rand)
     http = nc.Http(secrets.SERVER_HOST, getattr(secrets, "SERVER_PORT", 3000), secrets.DEVICE_TOKEN, clock)
     app.net = nc.NetClient(http, wifi, clock, app.on_config, app.heartbeat, log, rand)
+    app.net.state_payload = app.world_state
     return app
 
 

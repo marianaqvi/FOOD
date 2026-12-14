@@ -7,13 +7,16 @@
 //   POST /api/commands           staff session    play / event / idle / blackout / resume
 //   GET  /api/status             staff session    online state, last command, device report
 // Nothing here accepts code, paths, firmware or frames: only the validated enums and bounds in schema.ts.
+import { activity, london, nextStart, phase, takeover as takeoverNow } from "../clock";
 import {
+  BACKDROP_MINUTES,
   TIMING,
   TTL,
   buildDeviceConfig,
   validateCommandRequest,
   validateHeartbeat,
   validateSceneRequest,
+  validateWorldSnapshot,
   validateSettingsPatch,
 } from "../schema";
 import { clearSessionCookie, deviceAuthorized, makeSessionCookie, safeEqual, sameOriginOk, sessionValid } from "./auth";
@@ -21,6 +24,7 @@ import type { Env } from "./env";
 import { clientKey, fail, json, readJson } from "./http";
 import type { RateLimiter } from "./rate-limit";
 import type { Command, Repository } from "./repository";
+import type { WeatherSource } from "./weather";
 
 export interface Deps {
   repo: Repository;
@@ -28,6 +32,7 @@ export interface Deps {
   limiter: RateLimiter;
   now: () => number;
   assetVersion: () => string;
+  weather: WeatherSource;
 }
 
 const ONE_DAY_S = 24 * 3600;
@@ -58,7 +63,7 @@ export async function deviceConfig(req: Request, d: Deps): Promise<Response> {
   if (denied) return denied;
   const now = d.now();
   const [settings, command] = await Promise.all([d.repo.getSettings(), d.repo.servableCommand(now)]);
-  return json(buildDeviceConfig(settings, command, d.assetVersion(), iso(now)));
+  return json(buildDeviceConfig(settings, command, d.assetVersion(), iso(now), d.weather.current(now).raining));
 }
 
 export async function deviceHeartbeat(req: Request, d: Deps): Promise<Response> {
@@ -72,6 +77,27 @@ export async function deviceHeartbeat(req: Request, d: Deps): Promise<Response> 
   await d.repo.recordHeartbeat(v.value, now);
   const settings = await d.repo.getSettings();
   return json({ ok: true, server_time: iso(now), settings_revision: settings.revision });
+}
+
+/** The board's picture of where everyone is, posted about every two seconds while the Mallow world runs. */
+export async function deviceWorld(req: Request, d: Deps): Promise<Response> {
+  const denied = deviceGuard(req, d);
+  if (denied) return denied;
+  const body = await readJson(req, 2048);
+  if (!body.ok) return body.res;
+  const v = validateWorldSnapshot(body.value);
+  if (!v.ok) return fail(422, "invalid", v.errors);
+  await d.repo.recordWorld(v.value, d.now());
+  return json({ ok: true });
+}
+
+/** Staff: the latest picture, and how old it is, so the page can show the display's own state or fall back honestly. */
+export async function getWorld(req: Request, d: Deps): Promise<Response> {
+  const g = await staff(req, d, false);
+  if (g instanceof Response) return g;
+  const w = await d.repo.getWorld();
+  const now = d.now();
+  return json({ snapshot: w?.snapshot ?? null, age_s: w ? Math.max(0, Math.round((now - w.received_at) / 1000)) : null, server_time: iso(now) });
 }
 
 // ---- staff: settings ------------------------------------------------------------------
@@ -117,6 +143,28 @@ export async function undoSettings(req: Request, d: Deps): Promise<Response> {
   return json({ settings: r.value });
 }
 
+/** What the control room shows: London time, the Mallows' mood, the weather, and the next two takeovers. */
+export async function getEnvironment(req: Request, d: Deps): Promise<Response> {
+  const g = await staff(req, d, false);
+  if (g instanceof Response) return g;
+  const now = d.now();
+  const L = london(now);
+  const takeover = takeoverNow(L.hour, L.minute, L.second, L.weekday);
+  const weather = d.weather.current(now);
+  const act = activity(L.hour, L.minute, L.weekday);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return json({
+    now: iso(now),
+    london: { time: `${pad(L.hour)}:${pad(L.minute)}`, weekday: L.weekday, offset_min: L.offsetMin, date: `${L.year}-${pad(L.month)}-${pad(L.day)}` },
+    phase: phase(L.hour, L.minute, L.weekday),
+    activity: act,
+    takeover,
+    next: { green_s: nextStart(now, "green"), food_s: nextStart(now, "food") },
+    weather,
+    backgrounds_enabled: false, // full-panel gradients stay off on the hardware until their power is measured
+  });
+}
+
 export async function getHistory(req: Request, d: Deps): Promise<Response> {
   const g = await staff(req, d, false);
   if (g instanceof Response) return g;
@@ -153,6 +201,9 @@ export async function postCommand(req: Request, d: Deps): Promise<Response> {
   if (c.type === "blackout" || c.type === "resume") {
     const s = await d.repo.setBlackout(c.type === "blackout", { actor: g.actor, now });
     created = await d.repo.createCommand({ ...base, type: c.type, reaction: null, speed: 1, cycles: 1, hold: false, ttl_s: ONE_DAY_S, source: "manual", event: null, applies_revision: s.revision }, now);
+  } else if (c.type === "backdrop") {
+    const minutes = c.minutes ?? (c.action === "food" ? BACKDROP_MINUTES.food : BACKDROP_MINUTES.green);
+    created = await d.repo.createCommand({ ...base, type: "backdrop", reaction: c.action, speed: 1, cycles: minutes, hold: false, ttl_s: ttlFor(c.ttl_s), source: "manual", event: null }, now);
   } else if (c.type === "idle") {
     created = await d.repo.createCommand({ ...base, type: "idle", reaction: "idle", speed: 1, cycles: 1, hold: true, ttl_s: ttlFor(c.ttl_s), source: "manual", event: null }, now);
   } else {
@@ -175,7 +226,7 @@ export async function postCommand(req: Request, d: Deps): Promise<Response> {
     const hold = c.type === "play" && c.hold === true;
     created = await d.repo.createCommand({ ...base, type: "play", reaction, speed, cycles, hold, ttl_s: ttlFor(c.ttl_s), source, event }, now);
   }
-  const warning = offline && (c.type === "play" || c.type === "event" || c.type === "idle") ? `display is offline: this reaction expires in ${Math.min(TTL.offline_max, TTL.default)} s if it does not reconnect` : null;
+  const warning = offline && (c.type === "play" || c.type === "event" || c.type === "idle" || c.type === "backdrop") ? `display is offline: this reaction expires in ${Math.min(TTL.offline_max, TTL.default)} s if it does not reconnect` : null;
   return json({ command: created.command, replayed: created.replayed, display_state: displayState(created.command), warning }, created.replayed ? 200 : 201);
 }
 
@@ -245,6 +296,15 @@ export async function getStatus(req: Request, d: Deps): Promise<Response> {
           brightness_permille: device.brightness_permille,
           effective_cap_permille: device.effective_cap_permille,
           last_command_id: device.last_command_id,
+          mode: device.mode ?? null,
+          mallows: device.mallows ?? null,
+          time_synced: device.time_synced ?? null,
+          takeover: device.takeover ?? null,
+          backgrounds: device.backgrounds ?? null,
+          backdrop: device.backdrop ?? null,
+          rssi: device.rssi ?? null,
+          free_ram: device.free_ram ?? null,
+          uptime_s: device.uptime_s,
         }
       : { seen: false, online: false },
     last_command: last ? { ...last, display_state: displayState(last) } : null,
