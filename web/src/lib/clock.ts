@@ -55,17 +55,17 @@ export function activity(hour: number, minute: number, wd: number): number {
   const m = hour * 60 + minute;
   if (m < 540) return QUIET;
   if (m < 570) return QUIET + floorDiv((m - 540) * 90, 30);
-  if (m < 1020) return 100;
-  if (m < 1065) return 100 - floorDiv((m - 1020) * 90, 45);
+  if (m < WIND_START) return 100;
+  if (m < WIND_START + 45) return 100 - floorDiv((m - WIND_START) * 90, 45);
   return QUIET;
 }
 export type Phase = "asleep" | "waking" | "active" | "winding_down" | "weekend";
 export function phase(hour: number, minute: number, wd: number): Phase {
   if (wd >= 5) return "weekend";
   const m = hour * 60 + minute;
-  if (m < 540 || m >= 1065) return "asleep";
+  if (m < 540 || m >= WIND_START + 45) return "asleep";
   if (m < 570) return "waking";
-  if (m < 1020) return "active";
+  if (m < WIND_START) return "active";
   return "winding_down";
 }
 export type Takeover = { kind: "green" | "food"; secondsLeft: number } | null;

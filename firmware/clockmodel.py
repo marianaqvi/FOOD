@@ -10,7 +10,8 @@
 #   09:00           the day starts: activity ramps from 10 to 100 over 30 minutes (each Mallow wakes at its own level)
 #   :15 and :45     GREEN gradient for 2 minutes   (09:15 .. 16:45)
 #   :00 and :30     FOOD wordmark for 3 minutes    (09:30 .. 16:30; none at 09:00 or 17:00)
-#   17:00           wind down: activity ramps from 100 to 10 over 45 minutes
+#   19:00           wind down: activity ramps from 100 to 10 over 45 minutes (owner, 2026-12-15: was 17:00;
+#                   the Mallows stay lively until 19:00, the gradient/FOOD takeovers still stop at 17:00)
 #   otherwise       the quiet world: no takeovers; activity 10 at night, 20 at weekends
 import isotime
 
@@ -18,6 +19,7 @@ QUIET = 10
 WEEKEND = 20
 GREEN_S = 120
 FOOD_S = 180
+WIND_START = 1140  # 19:00, minutes after midnight: when the Mallows start to drift to sleep
 UNSYNCED_ACTIVITY = 60  # clock not learnt yet: behave like a normal day, no takeovers
 
 
@@ -76,10 +78,10 @@ def activity(hour, minute, wd):
         return QUIET
     if m < 570:
         return QUIET + (m - 540) * 90 // 30
-    if m < 1020:
+    if m < WIND_START:
         return 100
-    if m < 1065:
-        return 100 - (m - 1020) * 90 // 45
+    if m < WIND_START + 45:
+        return 100 - (m - WIND_START) * 90 // 45
     return QUIET
 
 
@@ -88,11 +90,11 @@ def phase(hour, minute, wd):
     if wd >= 5:
         return "weekend"
     m = hour * 60 + minute
-    if m < 540 or m >= 1065:
+    if m < 540 or m >= WIND_START + 45:
         return "asleep"
     if m < 570:
         return "waking"
-    if m < 1020:
+    if m < WIND_START:
         return "active"
     return "winding_down"
 
