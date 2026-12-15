@@ -22,7 +22,10 @@ export const PRESETS_MAX = 20;
 export const ROTATION_MAX = 18;
 export const ROTATION_INTERVAL = { min: 30, max: 3600 };
 
-export const MAX_MALLOWS: number = mallowAssets.max_agents;
+export const MAX_MALLOWS = 5; // engine capacity (firmware/world.py); settings.world.places (default 4) is the real limit
+export const DEFAULT_PLACES = 4; // 3 regulars and 1 guest
+export const GUEST_PLACES = 1; // places kept back from regulars
+export type Role = "regular" | "guest";
 /** The reserved text zone is 44 px wide (x 10..53): in the Mallow world a message must fit inside it. */
 export const WORLD_TEXT_WIDTH = mallowAssets.text_exclusion.x_max - mallowAssets.text_exclusion.x_min + 1;
 export const DEFAULT_ACCESSORY = "#E8D68F";
@@ -61,23 +64,27 @@ export interface MallowSetting {
   id: string; // chosen by the browser once ("Join the world" twice cannot add twice), 1-36 of a-z 0-9 -
   name: string;
   color: Hex;
+  role?: Role; // absent means regular (every Mallow from before guests existed)
+  joined_on?: string; // London date a guest arrived: guests leave at midnight
 }
 export interface WorldSettings {
   enabled: boolean; // false: the classic two sheep (kept as a fallback)
   seed: number; // the world's random seed (browser preview and board use the same one)
   accessory_color: Hex; // umbrellas, hearts, music notes, Zs
   backgrounds: boolean; // play the scheduled green and FOOD gradients on the display (staff can still play them by hand)
+  places: number; // how many Mallows may live in the world (1-5)
   mallows: MallowSetting[]; // at most MAX_MALLOWS
 }
 export type MallowOp =
-  | { op: "add"; id: string; name: string; color: Hex }
-  | { op: "update"; id: string; name?: string; color?: Hex }
+  | { op: "add"; id: string; name: string; color: Hex; role?: Role; joined_on?: string }
+  | { op: "update"; id: string; name?: string; color?: Hex; role?: Role }
   | { op: "remove"; id: string };
 export interface WorldPatch {
   enabled?: boolean;
   seed?: number;
   accessory_color?: Hex;
   backgrounds?: boolean;
+  places?: number;
   mallows?: MallowSetting[]; // replace the whole roster (used by undo and by loading saved state)
   ops?: MallowOp[]; // add / edit / remove one Mallow; an edit never restarts a Mallow or repeats its arrival
 }
@@ -141,7 +148,7 @@ export function defaultSettings(now = new Date(0).toISOString()): Settings {
     events,
     presets: [],
     text: { enabled: false, message: "HELLO WORLD", color: limits.default_colors.sheep_a, size: AUTO_SIZE },
-    world: { enabled: true, seed: 20261204, accessory_color: DEFAULT_ACCESSORY, backgrounds: true, mallows: [] },
+    world: { enabled: true, seed: 20261204, accessory_color: DEFAULT_ACCESSORY, backgrounds: true, places: DEFAULT_PLACES, mallows: [] },
     blackout: false,
   };
 }
@@ -359,7 +366,7 @@ export function validateSettingsPatch(input: unknown): Result<SettingsPatch> {
     const w = input.world;
     if (!isObj(w)) errors.push("world: must be an object");
     else {
-      unknownKeys(w, ["enabled", "seed", "accessory_color", "backgrounds", "mallows", "ops"], "world.", errors);
+      unknownKeys(w, ["enabled", "seed", "accessory_color", "backgrounds", "places", "mallows", "ops"], "world.", errors);
       const o: WorldPatch = {};
       if ("enabled" in w) {
         if (typeof w.enabled !== "boolean") errors.push("world.enabled: must be a boolean");
@@ -368,6 +375,10 @@ export function validateSettingsPatch(input: unknown): Result<SettingsPatch> {
       if ("seed" in w) {
         const n = num(w.seed, "world.seed", 0, 4294967295, errors, true);
         if (n !== undefined) o.seed = n;
+      }
+      if ("places" in w) {
+        const n = num(w.places, "world.places", 1, MAX_MALLOWS, errors, true);
+        if (n !== undefined) o.places = n;
       }
       if ("backgrounds" in w) {
         if (typeof w.backgrounds !== "boolean") errors.push("world.backgrounds: must be a boolean");
@@ -384,7 +395,17 @@ export function validateSettingsPatch(input: unknown): Result<SettingsPatch> {
         let color: Hex | undefined;
         if (needAll || "name" in m) name = text(m.name, `${where}.name`, NAME_MAX, errors);
         if (needAll || "color" in m) color = hex(m.color, `${where}.color`, errors);
-        return { id, name, color };
+        let role: Role | undefined;
+        let joined_on: string | undefined;
+        if ("role" in m && m.role !== undefined) {
+          if (m.role !== "regular" && m.role !== "guest") errors.push(`${where}.role: regular or guest`);
+          else role = m.role;
+        }
+        if ("joined_on" in m && m.joined_on !== undefined) {
+          if (typeof m.joined_on !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(m.joined_on)) errors.push(`${where}.joined_on: YYYY-MM-DD`);
+          else joined_on = m.joined_on;
+        }
+        return { id, name, color, role, joined_on };
       };
       if ("mallows" in w) {
         const list = w.mallows;
@@ -393,9 +414,9 @@ export function validateSettingsPatch(input: unknown): Result<SettingsPatch> {
           const out: MallowSetting[] = [];
           list.forEach((m, i) => {
             if (!isObj(m)) return void errors.push(`world.mallows[${i}]: must be an object`);
-            unknownKeys(m, ["id", "name", "color"], `world.mallows[${i}].`, errors);
+            unknownKeys(m, ["id", "name", "color", "role", "joined_on"], `world.mallows[${i}].`, errors);
             const f = mallowFields(m, `world.mallows[${i}]`, true);
-            if (f.id && f.name && f.color) out.push({ id: f.id, name: f.name, color: f.color });
+            if (f.id && f.name && f.color) out.push({ id: f.id, name: f.name, color: f.color, ...(f.role ? { role: f.role } : {}), ...(f.joined_on ? { joined_on: f.joined_on } : {}) });
           });
           o.mallows = out;
         }
@@ -409,14 +430,14 @@ export function validateSettingsPatch(input: unknown): Result<SettingsPatch> {
             const where = `world.ops[${i}]`;
             if (!isObj(m)) return void errors.push(`${where}: must be an object`);
             if (m.op === "add") {
-              unknownKeys(m, ["op", "id", "name", "color"], `${where}.`, errors);
+              unknownKeys(m, ["op", "id", "name", "color", "role", "joined_on"], `${where}.`, errors);
               const f = mallowFields(m, where, true);
-              if (f.id && f.name && f.color) ops.push({ op: "add", id: f.id, name: f.name, color: f.color });
+              if (f.id && f.name && f.color) ops.push({ op: "add", id: f.id, name: f.name, color: f.color, ...(f.role ? { role: f.role } : {}), ...(f.joined_on ? { joined_on: f.joined_on } : {}) });
             } else if (m.op === "update") {
-              unknownKeys(m, ["op", "id", "name", "color"], `${where}.`, errors);
+              unknownKeys(m, ["op", "id", "name", "color", "role"], `${where}.`, errors);
               const f = mallowFields(m, where, false);
-              if (!("name" in m) && !("color" in m)) errors.push(`${where}: nothing to change`);
-              if (f.id && ("name" in m ? f.name : true) && ("color" in m ? f.color : true)) ops.push({ op: "update", id: f.id, ...("name" in m ? { name: f.name } : {}), ...("color" in m ? { color: f.color } : {}) } as MallowOp);
+              if (!("name" in m) && !("color" in m) && !("role" in m)) errors.push(`${where}: nothing to change`);
+              if (f.id && ("name" in m ? f.name : true) && ("color" in m ? f.color : true)) ops.push({ op: "update", id: f.id, ...("name" in m ? { name: f.name } : {}), ...("color" in m ? { color: f.color } : {}), ...(f.role ? { role: f.role } : {}) } as MallowOp);
             } else if (m.op === "remove") {
               unknownKeys(m, ["op", "id"], `${where}.`, errors);
               const id = typeof m.id === "string" && MALLOW_ID.test(m.id) ? m.id : undefined;
@@ -453,18 +474,24 @@ export function applyPatch(base: Settings, patch: SettingsPatch): Result<Setting
     if (w.seed !== undefined) next.world.seed = w.seed;
     if (w.accessory_color !== undefined) next.world.accessory_color = w.accessory_color;
     if (w.backgrounds !== undefined) next.world.backgrounds = w.backgrounds;
+    if (w.places !== undefined) next.world.places = w.places;
+    const regularsBefore = base.world.mallows.filter((m) => m.role !== "guest").length;
     if (w.mallows) next.world.mallows = w.mallows.map((m) => ({ ...m }));
     for (const op of w.ops ?? []) {
       const i = next.world.mallows.findIndex((m) => m.id === op.id);
       if (op.op === "add") {
         if (i >= 0) continue; // the same "Join the world" sent twice: nothing happens, nobody is added twice
-        next.world.mallows.push({ id: op.id, name: op.name, color: op.color });
+        next.world.mallows.push({ id: op.id, name: op.name, color: op.color, ...(op.role ? { role: op.role } : {}), ...(op.joined_on ? { joined_on: op.joined_on } : {}) });
         next.world.enabled = true; // introducing a Mallow switches the world on
       } else if (i < 0) errors.push(`world.ops: no Mallow with id ${op.id}`);
-      else if (op.op === "update") Object.assign(next.world.mallows[i], { ...(op.name !== undefined ? { name: op.name } : {}), ...(op.color !== undefined ? { color: op.color } : {}) });
+      else if (op.op === "update") Object.assign(next.world.mallows[i], { ...(op.name !== undefined ? { name: op.name } : {}), ...(op.color !== undefined ? { color: op.color } : {}), ...(op.role !== undefined ? { role: op.role } : {}) });
       else next.world.mallows.splice(i, 1);
     }
-    if (next.world.mallows.length > MAX_MALLOWS) errors.push(`world.mallows: the world holds at most ${MAX_MALLOWS} Mallows`);
+    if (next.world.mallows.length > next.world.places) errors.push(`world.mallows: the world holds at most ${next.world.places} Mallows`);
+    const regulars = next.world.mallows.filter((m) => m.role !== "guest").length;
+    const regularRoom = Math.max(1, next.world.places - GUEST_PLACES);
+    if ((w.ops ?? []).some((o) => (o.op === "add" || o.op === "update") && o.role === "regular") && regulars > regularRoom && regulars > regularsBefore)
+      errors.push(`world.mallows: only ${regularRoom} places are for regulars (one is kept for a guest)`);
     const ids = new Set<string>();
     const names = new Set<string>();
     for (const m of next.world.mallows) {

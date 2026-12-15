@@ -638,7 +638,7 @@ describe("device config, weather, environment", () => {
   it("the heartbeat accepts the world fields and rejects bad ones", async () => {
     expect((await heartbeat({ mode: "world", mallows: 3, time_synced: true, takeover: "green" })).status).toBe(200);
     expect((await heartbeat({ mode: "party" })).status).toBe(422);
-    expect((await heartbeat({ mallows: 5 })).status).toBe(422);
+    expect((await heartbeat({ mallows: 6 })).status).toBe(422);
     expect((await heartbeat({ takeover: "disco" })).status).toBe(422);
   });
 

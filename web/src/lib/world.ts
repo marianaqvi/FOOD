@@ -21,7 +21,7 @@ export const BANDS: readonly (readonly [number, number])[] = [
 export const CORR = [0, 55] as const;
 const ex = mallow.text_exclusion;
 export const ZONE: Rect = [ex.x_min, ex.y_min, ex.x_max, ex.y_max];
-export const MAX_AGENTS: number = mallow.max_agents;
+export const MAX_AGENTS = 5; // engine capacity, as firmware/world.py; the `places` setting (default 4) is the real limit
 export const MAX_CLIP_MS = 20000;
 export const MEET_DIST = 16;
 

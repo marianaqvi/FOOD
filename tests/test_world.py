@@ -201,10 +201,10 @@ class Simulation(unittest.TestCase):
         self.assertEqual(trace(5), trace(5))
         self.assertNotEqual(trace(5), trace(6))
 
-    def test_maximum_four(self):
-        world = make_world(1, ("a", "b", "c", "d"))
+    def test_engine_capacity_is_five(self):
+        world = make_world(1, ("a", "b", "c", "d", "e"))  # the server's `places` setting (default 4) is the usual limit
         with self.assertRaises(ValueError):
-            world.add("e", True)
+            world.add("f", True)
         self.assertIs(world.add("a", True), world.get("a"))  # adding an existing identity is a no-op
 
     def test_join_ceremony(self):

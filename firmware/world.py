@@ -26,7 +26,7 @@ YMAX = 55
 BANDS = ((5, 15), (45, 55))
 CORR = (0, 55)
 ZONE = md.EXCLUSION  # (x0, y0, x1, y1) inclusive
-MAX_AGENTS = md.MAX_AGENTS
+MAX_AGENTS = 5  # engine capacity; how many may LIVE here is the server's `places` setting (default 4)
 
 THINK, WALK, CLIP, SLEEP, LINGER, ENTER, LEAVE, APPROACH, HOLD = 0, 1, 2, 3, 4, 5, 6, 7, 8
 STATE_NAMES = ("think", "walk", "clip", "sleep", "linger", "enter", "leave", "approach", "hold")

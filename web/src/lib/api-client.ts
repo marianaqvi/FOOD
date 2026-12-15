@@ -81,8 +81,37 @@ export class ApiError extends Error {
   }
 }
 
-async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const init: RequestInit = { method, headers: { "x-requested-with": "control-room" }, cache: "no-store" };
+export interface RosterEntry {
+  id: string;
+  name: string;
+  color: string;
+  role: "regular" | "guest";
+  taken: boolean;
+  mine: boolean;
+}
+export interface RosterView {
+  places: number;
+  full: boolean;
+  me: string | null;
+  mallows: RosterEntry[];
+}
+
+/** This phone's own random id, kept on the phone: how it is remembered without an account. */
+export function phoneId(): string {
+  try {
+    let v = localStorage.getItem("mallow-phone");
+    if (!v || !/^[a-z0-9-]{16,64}$/.test(v)) {
+      v = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+      localStorage.setItem("mallow-phone", v);
+    }
+    return v;
+  } catch {
+    return "no-storage-" + "0".repeat(16); // private window: works for this visit only
+  }
+}
+
+async function call<T>(method: string, path: string, body?: unknown, extra: Record<string, string> = {}): Promise<T> {
+  const init: RequestInit = { method, headers: { "x-requested-with": "control-room", ...extra }, cache: "no-store" };
   if (body !== undefined) {
     (init.headers as Record<string, string>)["content-type"] = "application/json";
     init.body = JSON.stringify(body);
@@ -96,7 +125,10 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 export const uuid = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2, 12)}`);
 
 export const api = {
-  session: () => call<{ authenticated: boolean; mode: "mock" | "prod" }>("GET", "/api/auth/session"),
+  session: () => call<{ authenticated: boolean; mode: "mock" | "prod"; too_far?: boolean }>("GET", "/api/auth/session"),
+  roster: () => call<RosterView>("GET", "/api/roster", undefined, { "x-phone": phoneId() }),
+  rosterAct: (body: Record<string, unknown>) => call<RosterView>("POST", "/api/roster", body, { "x-phone": phoneId() }),
+  live: () => call<{ url: string; username: string; password: string; prefix: string }>("GET", "/api/live"),
   login: (password: string) => call<{ authenticated: boolean }>("POST", "/api/auth/login", { password }),
   logout: () => call<{ authenticated: boolean }>("POST", "/api/auth/logout", {}),
   settings: () => call<{ settings: Settings }>("GET", "/api/settings"),

@@ -78,6 +78,12 @@ export interface Repository {
   /** The board's latest world picture. Memory only, like the heartbeat: a stale picture must never look live. */
   recordWorld(snap: WorldSnapshot, now: number): Promise<void>;
   getWorld(): Promise<{ snapshot: WorldSnapshot; received_at: number } | null>;
+  /** Which phone controls which Mallow. Kept across restarts; freed when that phone has been silent for a minute. */
+  getOwners(): Promise<Record<string, { phone: string; seen: number }>>;
+  setOwner(mallowId: string, phone: string | null, now: number): Promise<void>;
+  /** The public (or LAN) address the board last called from: how "is this phone in the office?" is answered. */
+  recordBoardAddress(ip: string | null): Promise<void>;
+  getBoardAddress(): Promise<string | null>;
   getDevice(): Promise<DeviceRecord | null>;
   getCommands(limit: number, now: number): Promise<Command[]>;
 }

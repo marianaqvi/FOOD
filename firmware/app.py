@@ -23,6 +23,9 @@ import power
 import textlayout
 import worldapp
 
+TEST_DOT_MS = 15000  # the phone test pixel disappears this long after the last press
+TEST_MOVES = {"left": (-2, 0), "right": (2, 0), "up": (0, -2), "down": (0, 2), "tap": (0, 0)}
+
 FW_VERSION = "i75w-0.5"
 STATUS_FILE = "/net_status.txt"  # last log lines + link state, so a run can be inspected afterwards
 STATUS_EVERY_MS = 30000
@@ -60,6 +63,11 @@ class App:
         self.state_dir = ""  # where the background marker files live (the board's root)
         self.runner = None  # the Mallow world, created when the server enables it
         self.world_on = False
+        self.live = None  # the two-way channel to phones (mqtt.Mqtt), set up by build()
+        self.live_prefix = "mallow/reception-1"
+        self.dot = [31, 10, False]  # test pixel: x, y, colour toggle
+        self.dot_until = None
+        self.acks = []  # replies sent only AFTER the frame with the pixel has been drawn, so the phone times the whole trip
         self.layout_dirty = False
         self.last_draw = None
         self.last_cur = None
@@ -238,6 +246,44 @@ class App:
             self.net.request_heartbeat()
         self.log("app: %s %s [%s]" % (cmd["type"], cmd["reaction"], cmd["id"][:8]))
 
+    # ---- the live channel ----
+    def on_live(self, topic, message):
+        """A message from a phone. Only the small, checked test move exists so far; anything else is ignored."""
+        if topic != self.live_prefix + "/phone/test" or not self.world_on or self.runner is None or len(message) > 200:
+            return
+        try:
+            m = json.loads(message)
+            move = TEST_MOVES[m["d"]]
+            who, n = m["c"], m["n"]
+            if not isinstance(who, str) or not (1 <= len(who) <= 40) or not isinstance(n, int):
+                return
+        except Exception:
+            return
+        d = self.dot
+        d[0] = max(0, min(62, d[0] + move[0]))
+        d[1] = max(0, min(20, d[1] + move[1]))  # the strip above the message zone
+        if m["d"] == "tap":
+            d[2] = not d[2]
+        x, y = d[0], d[1]
+        self.runner.overlay = [([(x, y), (x + 1, y), (x, y + 1), (x + 1, y + 1)], "#FF6FA5" if d[2] else "#FFFFFF", 1)]
+        self.runner.mark_dirty()
+        self.dot_until = self.clock.add(self.clock.ms(), TEST_DOT_MS)
+        if len(self.acks) < 8:
+            self.acks.append('{"c":%s,"n":%d,"x":%d,"y":%d}' % (json.dumps(who), n, x, y))
+
+    def _live_step(self, drew):
+        if self.acks and (drew or self.rend.blackout):
+            for a in self.acks:
+                self.live.publish(self.live_prefix + "/board/test", a)
+            self.acks = []
+        if self.net is None or self.net.wifi.connected:
+            self.live.step()
+        if self.dot_until is not None and self.clock.diff(self.clock.ms(), self.dot_until) >= 0:
+            self.dot_until = None
+            if self.runner is not None:
+                self.runner.overlay = []
+                self.runner.mark_dirty()
+
     # ---- ambient rotation ----
     def _rotate(self):
         amb = self.ambient
@@ -334,11 +380,13 @@ class App:
             self.layout_dirty = False
 
     def tick(self):
+        drew = False
         if self.world_on and self.runner is not None:
-            self.runner.tick()
+            drew = self.runner.tick()
         else:
-            drew = self.player.tick()
-            self._layout_tick(drew)
+            self._layout_tick(self.player.tick())
+        if self.live is not None:
+            self._live_step(drew)
         if self.net is not None:
             self.net.step()
             now = self.clock.ms()
@@ -356,6 +404,7 @@ def build(i75, gfx, secrets, lay=("single", (True, True, False)), assets_dir="/a
     import network
     import urandom
 
+    import mqtt
     import network_client as nc
     import player as player_mod
     import renderer as renderer_mod
@@ -373,6 +422,10 @@ def build(i75, gfx, secrets, lay=("single", (True, True, False)), assets_dir="/a
     http = nc.Http(secrets.SERVER_HOST, getattr(secrets, "SERVER_PORT", 3000), secrets.DEVICE_TOKEN, clock)
     app.net = nc.NetClient(http, wifi, clock, app.on_config, app.heartbeat, log, rand)
     app.net.state_payload = app.world_state
+    app.live_prefix = "mallow/%s" % getattr(secrets, "DEVICE_ID", "reception-1")
+    app.live = mqtt.Mqtt(getattr(secrets, "MQTT_HOST", secrets.SERVER_HOST), getattr(secrets, "MQTT_PORT", 1883),
+                         "board-" + getattr(secrets, "DEVICE_ID", "reception-1"), "board", secrets.DEVICE_TOKEN, clock,
+                         app.on_live, (app.live_prefix + "/phone/#",), (app.live_prefix + "/board/online", "0"), log=log)
     return app
 
 

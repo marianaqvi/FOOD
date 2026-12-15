@@ -10,6 +10,7 @@
 import { activity, london, nextStart, phase, takeover as takeoverNow } from "../clock";
 import {
   BACKDROP_MINUTES,
+  NAME_MAX,
   TIMING,
   TTL,
   buildDeviceConfig,
@@ -25,6 +26,8 @@ import { clientKey, fail, json, readJson } from "./http";
 import type { RateLimiter } from "./rate-limit";
 import type { Command, Repository } from "./repository";
 import type { WeatherSource } from "./weather";
+import { atOffice, clientIp } from "./office";
+import { claim, join as joinWorld, purgeGuests, rosterView, PHONE_ID, type RosterFail } from "./roster";
 
 export interface Deps {
   repo: Repository;
@@ -42,10 +45,14 @@ type Guard = { actor: string } | Response;
 async function staff(req: Request, d: Deps, mutating: boolean): Promise<Guard> {
   if (d.env.problems.length) return fail(503, "not_configured", d.env.problems);
   if (!d.limiter.check(`staff:${clientKey(req)}`, 240, 60_000, d.now())) return fail(429, "rate_limited", ["slow down"]);
-  if (d.env.mode === "prod" && !sessionValid(req, d.env, d.now())) return fail(401, "unauthorized", ["sign in first"]);
+  if (d.env.access === "office") {
+    if (!(await inOffice(req, d))) return fail(403, "too_far", ["You're a bit too far from the Mallow World."]);
+  } else if (d.env.mode === "prod" && !sessionValid(req, d.env, d.now())) return fail(401, "unauthorized", ["sign in first"]);
   if (mutating && !sameOriginOk(req, d.env)) return fail(403, "bad_origin", ["cross-site or missing X-Requested-With"]);
   return { actor: d.env.mode === "mock" ? "mock-staff" : "staff" };
 }
+
+const inOffice = async (req: Request, d: Deps) => atOffice(clientIp(req), await d.repo.getBoardAddress(), d.env.officeNetworks);
 
 function deviceGuard(req: Request, d: Deps): Response | null {
   if (d.env.problems.length) return fail(503, "not_configured", d.env.problems);
@@ -62,6 +69,8 @@ export async function deviceConfig(req: Request, d: Deps): Promise<Response> {
   const denied = deviceGuard(req, d);
   if (denied) return denied;
   const now = d.now();
+  await d.repo.recordBoardAddress(clientIp(req));
+  await purgeGuests(d.repo, now);
   const [settings, command] = await Promise.all([d.repo.getSettings(), d.repo.servableCommand(now)]);
   return json(buildDeviceConfig(settings, command, d.assetVersion(), iso(now), d.weather.current(now).raining));
 }
@@ -75,6 +84,7 @@ export async function deviceHeartbeat(req: Request, d: Deps): Promise<Response> 
   if (!v.ok) return fail(422, "invalid", v.errors);
   const now = d.now();
   await d.repo.recordHeartbeat(v.value, now);
+  await d.repo.recordBoardAddress(clientIp(req));
   const settings = await d.repo.getSettings();
   return json({ ok: true, server_time: iso(now), settings_revision: settings.revision });
 }
@@ -105,7 +115,7 @@ export async function getWorld(req: Request, d: Deps): Promise<Response> {
 export async function getSettings(req: Request, d: Deps): Promise<Response> {
   const g = await staff(req, d, false);
   if (g instanceof Response) return g;
-  return json({ settings: await d.repo.getSettings() });
+  return json({ settings: await purgeGuests(d.repo, d.now()) });
 }
 
 export async function patchSettings(req: Request, d: Deps): Promise<Response> {
@@ -316,6 +326,10 @@ export async function getStatus(req: Request, d: Deps): Promise<Response> {
 
 export async function session(req: Request, d: Deps): Promise<Response> {
   if (d.env.problems.length) return fail(503, "not_configured", d.env.problems);
+  if (d.env.access === "office") {
+    const here = await inOffice(req, d);
+    return json({ authenticated: here, mode: d.env.mode, access: "office", too_far: !here });
+  }
   if (d.env.mode === "mock") return json({ authenticated: true, mode: "mock" });
   return json({ authenticated: sessionValid(req, d.env, d.now()), mode: "prod" });
 }
@@ -336,4 +350,72 @@ export async function login(req: Request, d: Deps): Promise<Response> {
 export async function logout(req: Request, d: Deps): Promise<Response> {
   if (!sameOriginOk(req, d.env)) return fail(403, "bad_origin", []);
   return json({ authenticated: false }, 200, { "set-cookie": clearSessionCookie() });
+}
+
+// ---- phones: who lives in the world, and which phone is which Mallow -----------------------------------------
+const phoneOf = (req: Request) => {
+  const v = req.headers.get("x-phone") ?? "";
+  return PHONE_ID.test(v) ? v : null;
+};
+
+export async function getRoster(req: Request, d: Deps): Promise<Response> {
+  const g = await staff(req, d, false);
+  if (g instanceof Response) return g;
+  const now = d.now();
+  const settings = await purgeGuests(d.repo, now);
+  return json(await rosterView(d.repo, settings, phoneOf(req), now));
+}
+
+export async function postRoster(req: Request, d: Deps): Promise<Response> {
+  const g = await staff(req, d, true);
+  if (g instanceof Response) return g;
+  const phone = phoneOf(req);
+  if (!phone) return fail(422, "invalid", ["x-phone: missing or malformed"]);
+  const body = await readJson(req, 1024);
+  if (!body.ok) return body.res;
+  const b = (body.value ?? {}) as Record<string, unknown>;
+  const allowed: Record<string, string[]> = { join: ["name", "color"], claim: ["id"], release: [], heartbeat: [], leave: [], role: ["id", "role"] };
+  const action = typeof b.action === "string" && Object.prototype.hasOwnProperty.call(allowed, b.action) ? b.action : null;
+  if (!action) return fail(422, "invalid", ["action: join, claim, release, heartbeat, leave or role"]);
+  const extra = Object.keys(b).filter((k) => k !== "action" && !allowed[action].includes(k));
+  if (extra.length) return fail(422, "invalid", extra.map((k) => `${k}: unknown field`));
+  const now = d.now();
+  const settings = await purgeGuests(d.repo, now);
+  const view = await rosterView(d.repo, settings, phone, now);
+  let problem: RosterFail | null = null;
+  if (action === "join") {
+    const name = typeof b.name === "string" ? b.name.trim() : "";
+    if (!name || name.length > NAME_MAX || typeof b.color !== "string") return fail(422, "invalid", ["name and color are needed"]);
+    problem = await joinWorld(d.repo, phone, name, b.color, now);
+  } else if (action === "claim") {
+    if (typeof b.id !== "string") return fail(422, "invalid", ["id is needed"]);
+    problem = await claim(d.repo, phone, b.id, now);
+  } else if (action === "release") {
+    if (view.me) await d.repo.setOwner(view.me, null, now);
+  } else if (action === "heartbeat") {
+    if (view.me) await d.repo.setOwner(view.me, phone, now);
+  } else if (action === "leave") {
+    const mine = view.mallows.find((m) => m.mine);
+    if (!mine) problem = { status: 404, code: "gone", message: "This phone has no Mallow." };
+    else if (mine.role !== "guest") problem = { status: 403, code: "regular", message: "Regulars stay in the world." };
+    else {
+      const r = await d.repo.patchSettings({ world: { ops: [{ op: "remove", id: mine.id }] } }, { actor: "phone", now });
+      if (r.ok) await d.repo.setOwner(mine.id, null, now);
+      else problem = { status: 422, code: "invalid", message: r.errors.join("; ") };
+    }
+  } else {
+    if (typeof b.id !== "string" || (b.role !== "regular" && b.role !== "guest")) return fail(422, "invalid", ["id and role (regular or guest) are needed"]);
+    const r = await d.repo.patchSettings({ world: { ops: [{ op: "update", id: b.id, role: b.role }] } }, { actor: g.actor, now });
+    if (!r.ok) problem = { status: 422, code: "invalid", message: r.errors.join("; ") };
+  }
+  if (problem) return fail(problem.status, problem.code, [problem.message]);
+  return json(await rosterView(d.repo, await d.repo.getSettings(), phone, now));
+}
+
+/** Where the phone connects for the live channel. Only for people who are allowed in. */
+export async function getLive(req: Request, d: Deps): Promise<Response> {
+  const g = await staff(req, d, false);
+  if (g instanceof Response) return g;
+  const host = (req.headers.get("host") ?? "localhost").replace(/:\d+$/, "");
+  return json({ url: d.env.liveUrl ?? `ws://${host}:9001`, username: d.env.liveUser, password: d.env.livePassword ?? "", prefix: `mallow/${d.env.deviceId}` });
 }

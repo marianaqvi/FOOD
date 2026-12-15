@@ -9,6 +9,8 @@ import { messagePixels, WorldPreview, type PreviewMessage } from "@/lib/preview-
 import { MAX_MALLOWS, type Settings, type SettingsPatch } from "@/lib/schema";
 import MallowSprite from "./MallowSprite";
 import PixelView from "./PixelView";
+import TooFar from "./TooFar";
+import You from "./You";
 
 const msg = (e: unknown) => (e instanceof ApiError ? e.message : e instanceof Error ? e.message : String(e));
 const SWATCHES = ["#F0F5F1", "#FF6FA5", "#FFB34F", "#FFE45E", "#7BE08A", "#6FC3FF", "#C79BFF", "#FF7A5C"];
@@ -48,7 +50,7 @@ function Swatches({ value, onChange, label }: { value: string; onChange: (c: str
 }
 
 export default function WorldRoom() {
-  const [auth, setAuth] = useState<"loading" | "in" | "out" | "unconfigured">("loading");
+  const [auth, setAuth] = useState<"loading" | "in" | "out" | "unconfigured" | "far">("loading");
   const [mode, setMode] = useState<"mock" | "prod" | null>(null);
   const [password, setPassword] = useState("");
   const [loginError, setLoginError] = useState<string | null>(null);
@@ -97,7 +99,7 @@ export default function WorldRoom() {
       (s) => {
         if (off) return;
         setMode(s.mode);
-        setAuth(s.authenticated ? "in" : "out");
+        setAuth(s.too_far ? "far" : s.authenticated ? "in" : "out");
       },
       (e) => !off && setAuth(e instanceof ApiError && e.status === 503 ? "unconfigured" : "out"),
     );
@@ -276,7 +278,8 @@ export default function WorldRoom() {
     return playMsg ?? null;
   })();
   const mallows = settings?.world.mallows ?? [];
-  const full = mallows.length >= MAX_MALLOWS;
+  const places = settings?.world.places ?? MAX_MALLOWS;
+  const full = mallows.length >= places;
   const newNameProblem = !newName.trim() ? "Give your Mallow a name." : newName.trim().length > NAME_MAX ? `Names are up to ${NAME_MAX} characters.` : mallows.some((m) => m.name.toLowerCase() === newName.trim().toLowerCase()) ? "Someone already has that name." : null;
   const utc = nowUtc();
   const L = london(utc);
@@ -290,6 +293,7 @@ export default function WorldRoom() {
   void tick;
 
   if (auth === "loading") return <p className="muted pad">Loading…</p>;
+  if (auth === "far") return <TooFar />;
   if (auth === "unconfigured") return <p className="pad problem" role="alert">The control room is not configured yet.</p>;
   if (auth === "out")
     return (
@@ -318,6 +322,8 @@ export default function WorldRoom() {
       </header>
 
       {problem && <p className="problem" role="alert">{problem}</p>}
+
+      <You swatches={SWATCHES} onChange={() => loadSettings().catch(() => undefined)} />
 
       <div className="grid">
         <section className="w-stage" aria-labelledby="h-world">
@@ -377,7 +383,7 @@ export default function WorldRoom() {
                   ) : (
                     <div className="who">
                       <strong>{m.name}</strong>
-                      <span className="chip"><i style={{ background: m.color }} aria-hidden />{m.color.toUpperCase()}</span>
+                      <span className="chip"><i style={{ background: m.color }} aria-hidden />{(m.role ?? "regular") === "guest" ? "GUEST" : "REGULAR"}</span>
                       {removing === m.id ? (
                         <span className="w-row">
                           <span>Send {m.name} off?</span>
@@ -388,6 +394,7 @@ export default function WorldRoom() {
                         <span className="w-row">
                           <button type="button" className="link" onClick={() => { setEditing(m.id); setEditName(m.name); setEditColour(m.color); setRemoving(null); }}>Edit</button>
                           <button type="button" className="link" onClick={() => { setRemoving(m.id); setEditing(null); }}>Remove</button>
+                          <button type="button" className="link" disabled={busy} onClick={async () => { const role = (m.role ?? "regular") === "guest" ? "regular" : "guest"; try { await api.rosterAct({ action: "role", id: m.id, role }); await loadSettings(); } catch (e) { setProblem(msg(e)); } }}>{(m.role ?? "regular") === "guest" ? "Make regular" : "Make guest"}</button>
                         </span>
                       )}
                     </div>
@@ -399,7 +406,7 @@ export default function WorldRoom() {
 
             {!creating ? (
               <button type="button" className="btn big" disabled={full} onClick={() => setCreating(true)}>
-                {full ? "The world is full (4 Mallows)" : "+ Add a Mallow"}
+                {full ? `The world is full (${places} Mallows)` : "+ Add a Mallow"}
               </button>
             ) : (
               <form
@@ -487,6 +494,8 @@ export default function WorldRoom() {
           <fieldset>
             <legend>Preview</legend>
             <label className="check"><input type="checkbox" checked={settings?.world.backgrounds ?? true} onChange={(e) => apply({ world: { backgrounds: e.target.checked } }, e.target.checked ? "Scheduled gradients on" : "Scheduled gradients off")} /> Play the scheduled gradients on the display (weekdays, :15 and :45 green, :00 and :30 FOOD). You can always play one by hand.</label>
+            <label htmlFor="places">Places in the world</label>
+            <select id="places" value={places} disabled={busy} onChange={(e) => apply({ world: { places: Number(e.target.value) } }, "Places changed")}>{[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n}</option>)}</select>
             <label className="check"><input type="checkbox" checked={guide} onChange={(e) => setGuide(e.target.checked)} /> Show the reserved message area</label>
             <label className="check"><input type="checkbox" checked={dots} onChange={(e) => setDots(e.target.checked)} /> LED dots</label>
           </fieldset>
@@ -509,7 +518,7 @@ export default function WorldRoom() {
           <p className="fine"><button type="button" className="link" onClick={() => api.logout().then(() => setAuth("out"))}>Sign out</button></p>
         </div>
       </details>
-      <footer className="foot">FOOD · Arts &amp; Technology · London</footer>
+      <footer className="foot">FOOD · Arts &amp; Technology · London · <Link href="/test">Connection test</Link></footer>
     </div>
   );
 }

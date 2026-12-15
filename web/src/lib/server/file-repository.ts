@@ -25,6 +25,8 @@ interface State {
   settings: Settings;
   history: HistoryRecord[];
   commands: Command[];
+  owners?: Record<string, { phone: string; seen: number }>;
+  board_ip?: string | null;
 }
 
 const MAX_HISTORY = 50;
@@ -71,7 +73,8 @@ export class FileRepository implements Repository {
         if (!merged || !merged.ok) throw new Error("settings failed validation");
         const settings: Settings = { ...merged.value, revision: Number.isInteger(revision) && revision >= 1 ? revision : 1, updated_at: String(updated_at ?? ""), blackout: blackout === true };
         if (candidate !== this.path) this.recoveredFrom = candidate;
-        return { version: 1, settings, history: raw.history.slice(-MAX_HISTORY), commands: raw.commands.slice(-MAX_COMMANDS) };
+        const owners = raw.owners && typeof raw.owners === "object" ? raw.owners : {};
+        return { version: 1, settings, history: raw.history.slice(-MAX_HISTORY), commands: raw.commands.slice(-MAX_COMMANDS), owners, board_ip: typeof raw.board_ip === "string" ? raw.board_ip : null };
       } catch {
         try {
           copyFileSync(candidate, `${this.path}.corrupt-${Date.now()}`);
@@ -295,6 +298,34 @@ export class FileRepository implements Repository {
       if (!found) return null;
       return { id: found.id, type: found.type as "play" | "idle" | "backdrop", reaction: found.reaction, speed: found.speed, cycles: found.cycles, hold: found.hold, expires_at: found.expires_at, requires_revision: found.settings_revision };
     });
+  }
+
+  getOwners() {
+    return this.run(() => JSON.parse(JSON.stringify(this.state.owners ?? {})) as Record<string, { phone: string; seen: number }>);
+  }
+
+  setOwner(mallowId: string, phone: string | null, now: number) {
+    return this.run(() => {
+      const owners = (this.state.owners ??= {});
+      if (phone === null) delete owners[mallowId];
+      else {
+        for (const [id, o] of Object.entries(owners)) if (o.phone === phone && id !== mallowId) delete owners[id]; // one Mallow per phone
+        owners[mallowId] = { phone, seen: now };
+      }
+      this.persist();
+    });
+  }
+
+  recordBoardAddress(ip: string | null) {
+    return this.run(() => {
+      if (!ip || this.state.board_ip === ip) return;
+      this.state.board_ip = ip;
+      this.persist();
+    });
+  }
+
+  getBoardAddress() {
+    return this.run(() => this.state.board_ip ?? null);
   }
 
   recordWorld(snapshot: WorldSnapshot, now: number) {

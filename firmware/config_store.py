@@ -61,7 +61,7 @@ def text_size(txt):
 
 BACKDROP_ACTIONS = ("green", "food", "stop", "unlock")  # type "backdrop": cycles = minutes to play
 WORLD_TEXT_WIDTH = 44  # the reserved text zone is x 10..53: a message never reaches the side corridors
-MAX_MALLOWS = 4
+MAX_MALLOWS = 5  # engine capacity; the server's `places` setting (default 4) is the real limit
 
 
 def _is_id(v):

@@ -129,6 +129,7 @@ class WorldRunner:
         self.draw_us_total = 0
         self.draw_us_max = 0
         self.stats_at = None
+        self.overlay = []  # extra draw groups on top of the world (the phone test pixel; later, games)
 
     # ---- configuration from the server (already validated by config_store) ----
     def apply(self, w):
@@ -308,13 +309,13 @@ class WorldRunner:
                 try:
                     bd.load(self.bg_ms // FRAME_MS)
                     food = self.bg_kind == "food"
-                    self.rend.draw_backdrop([] if food else worldmod.layers(w, self.colours, self.accessory), worldmod.ZONE, bd, self.bg_level, food, not food)
+                    self.rend.draw_backdrop([] if food else worldmod.layers(w, self.colours, self.accessory) + self.overlay, worldmod.ZONE, bd, self.bg_level, food, not food)
                     shown = True
                 except ValueError as e:  # a damaged frame: drop the backgrounds, keep the world
                     self.bd_fault = "frame: %s" % (e,)
                     self.log("world: backdrop frame unusable (%s)" % (e,))
         if not shown:
-            self.rend.draw_world(worldmod.layers(w, self.colours, self.accessory), worldmod.ZONE)
+            self.rend.draw_world(worldmod.layers(w, self.colours, self.accessory) + self.overlay, worldmod.ZONE)
         us = _since_us(t0)
         self.draws += 1
         self.draw_us_total += us

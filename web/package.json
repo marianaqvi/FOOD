@@ -16,7 +16,8 @@
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "pretypecheck": "npm run sync-assets"
+    "pretypecheck": "npm run sync-assets",
+    "relay": "node scripts/relay.ts"
   },
   "dependencies": {
     "next": "^16.4.6",

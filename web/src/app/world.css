@@ -114,3 +114,29 @@ body:has(.room) { background: var(--paper); color: var(--ink); }
 .w-play { margin-top: 22px; }
 .w-play .label { margin: 0 0 6px; }
 .w-play .btn { padding: 12px 14px; }
+
+.w-you { border: var(--rule); padding: 16px 18px; margin: 0 0 32px; background: #fff; }
+.room .w-you h2 { border: 0; padding: 0; }
+.w-youme { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+.w-youme .sprite, .w-pickone .sprite { background: #0c0c0b; }
+.w-youme div { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 180px; }
+.w-youme strong { font-family: var(--display); font-size: 22px; }
+.w-youme .fine { margin: 0; }
+.w-pick { display: flex; gap: 10px; flex-wrap: wrap; }
+.w-pickone { display: flex; flex-direction: column; align-items: center; gap: 6px; border: var(--rule); background: transparent; padding: 10px; cursor: pointer; font: 800 14px var(--text); color: var(--ink); min-width: 96px; border-radius: 0; }
+.w-pickone small { font-weight: 500; color: var(--mute); }
+.w-pickone:disabled { opacity: 0.45; cursor: not-allowed; }
+.w-enter { display: flex; flex-direction: column; gap: 10px; margin-top: 16px; max-width: 420px; }
+.w-far { min-height: 100vh; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 16px; max-width: 520px; margin: 0 auto; padding: 24px; font-family: var(--text, "Helvetica Neue", Arial, sans-serif); }
+.w-far h1 { font-family: var(--display, "Arial Black", sans-serif); font-size: 40px; line-height: 1; margin: 0; text-transform: uppercase; }
+.w-far .sprite { background: #0c0c0b; }
+.w-test { max-width: 420px; }
+.w-test .w-dot { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--ink); display: inline-block; }
+.w-test .w-dot[data-on="true"] { background: var(--lime); }
+.w-pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 18px 0; max-width: 300px; touch-action: manipulation; }
+.w-pad .btn { height: 76px; font-size: 26px; user-select: none; }
+.w-pad [data-d="up"] { grid-column: 2; grid-row: 1; }
+.w-pad [data-d="left"] { grid-column: 1; grid-row: 2; }
+.w-pad [data-d="tap"] { grid-column: 2; grid-row: 2; }
+.w-pad [data-d="right"] { grid-column: 3; grid-row: 2; }
+.w-pad [data-d="down"] { grid-column: 2; grid-row: 3; }

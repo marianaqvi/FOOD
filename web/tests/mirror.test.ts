@@ -91,7 +91,7 @@ describe("the mirror of the display", () => {
     const bad = [
       { ...ok, a: [["maria-1", 20, 10, 1, 1, "moonwalk", 1, 40]] }, { ...ok, a: [["x y", 20, 10, 1, 1, "walk", 1, 40]] },
       { ...ok, a: [["a", 200, 10, 1, 1, "walk", 1, 40]] }, { ...ok, a: [["a", 20, 10, 0, 1, "walk", 1, 40]] }, { ...ok, a: [["a", 20, 10, 1, 9, "walk", 1, 40]] },
-      { ...ok, a: Array(5).fill(["a", 1, 1, 1, 1, "walk", 1, 1]) }, { ...ok, bd: "disco" }, { ...ok, r: "yes" }, { ...ok, extra: 1 }, { ...ok, t: -1 }, "x", null,
+      { ...ok, a: Array(6).fill(["a", 1, 1, 1, 1, "walk", 1, 1]) }, { ...ok, bd: "disco" }, { ...ok, r: "yes" }, { ...ok, extra: 1 }, { ...ok, t: -1 }, "x", null,
     ];
     for (const b of bad) expect(validateWorldSnapshot(b).ok, JSON.stringify(b)).toBe(false);
   });

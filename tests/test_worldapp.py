@@ -101,7 +101,7 @@ class Config(unittest.TestCase):
         good = tn.good_config(world=world_block(ROSTER))
         self.assertIsNone(cs.validate_config(good))
         bad = [
-            world_block(ROSTER + [mallow("a", "A", "#FFFFFF"), mallow("b", "B", "#FFFFFF")]),  # five
+            world_block(ROSTER + [mallow("a", "A", "#FFFFFF"), mallow("b", "B", "#FFFFFF"), mallow("c", "C", "#FFFFFF")]),  # six
             world_block([mallow("x", "X", "#FFF")]), world_block([mallow("X", "X", "#FFFFFF")]), world_block([mallow("a", "", "#FFFFFF")]),
             world_block([mallow("a", "<b>", "#FFFFFF")]), world_block([mallow("a", "A", "#FFFFFF"), mallow("a", "B", "#FFFFFF")]),
             world_block(ROSTER, seed=-1), world_block(ROSTER, seed=True), world_block(ROSTER, raining="yes"), world_block(ROSTER, accessory_color="gold"),
