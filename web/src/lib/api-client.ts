@@ -96,6 +96,29 @@ export interface RosterView {
   mallows: RosterEntry[];
 }
 
+export interface GamePlayer {
+  mallow_id: string | null;
+  name: string;
+  color: string;
+}
+export interface GameView {
+  board: "ready" | "offline" | "old" | "classic" | "blackout";
+  simulated: boolean;
+  me: string | null;
+  match: null | { id: string; kind: "tennis" | "bounce"; mode: "solo" | "versus"; players: (GamePlayer | null)[]; seat: number | null; key: string | null; phase: string; score: [number, number]; winner: number; wait_left_s: number };
+  last: null | { id: string; kind: "tennis" | "bounce"; mode: "solo" | "versus"; players: { name: string; color: string }[]; score: [number, number]; winner: number; why: string };
+}
+
+export interface VoteView {
+  board: "ready" | "offline" | "old" | "classic" | "blackout";
+  simulated: boolean;
+  me: string | null;
+  close_time: string;
+  questions: { id: string; q: string; left: string; right: string }[];
+  last: null | { id: string; q: string; left: string; right: string; counts: [number, number]; at: number };
+  active: null | { id: string; q: string; left: string; right: string; closes_at: number; people: { id: string; name: string; color: string; side: number }[] };
+}
+
 /** This phone's own random id, kept on the phone: how it is remembered without an account. */
 export function phoneId(): string {
   try {
@@ -128,6 +151,10 @@ export const api = {
   session: () => call<{ authenticated: boolean; mode: "mock" | "prod"; too_far?: boolean }>("GET", "/api/auth/session"),
   roster: () => call<RosterView>("GET", "/api/roster", undefined, { "x-phone": phoneId() }),
   rosterAct: (body: Record<string, unknown>) => call<RosterView>("POST", "/api/roster", body, { "x-phone": phoneId() }),
+  game: () => call<GameView>("GET", "/api/game", undefined, { "x-phone": phoneId() }),
+  vote: () => call<VoteView>("GET", "/api/vote", undefined, { "x-phone": phoneId() }),
+  voteAct: (body: Record<string, unknown>) => call<VoteView>("POST", "/api/vote", body, { "x-phone": phoneId() }),
+  gameAct: (body: Record<string, unknown>) => call<GameView>("POST", "/api/game", body, { "x-phone": phoneId() }),
   live: () => call<{ url: string; username: string; password: string; prefix: string }>("GET", "/api/live"),
   login: (password: string) => call<{ authenticated: boolean }>("POST", "/api/auth/login", { password }),
   logout: () => call<{ authenticated: boolean }>("POST", "/api/auth/logout", {}),

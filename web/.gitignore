@@ -6,3 +6,4 @@ public/assets/
 src/generated/
 .data/
 .next-e2e/
+.next-*/

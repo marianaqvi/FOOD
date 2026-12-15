@@ -7,7 +7,7 @@ export default function Classic() {
       <header>
         <span className="eyebrow">FOOD · Arts &amp; Technology</span>
         <h1>Sheep Habitat</h1>
-        <p><Link href="/">← Back to Mallow World</Link></p>
+        <p><Link href="/">← Back to FOOD FARM</Link></p>
       </header>
       <ControlRoom />
     </main>

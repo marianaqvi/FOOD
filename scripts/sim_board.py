@@ -44,7 +44,7 @@ app.assets_dir, app.state_dir = os.path.join(ROOT, "firmware", "assets"), tmp
 wlan = tn.FakeWlan()
 wlan.up = True
 host, port = args.url.split("//")[1].split(":")
-app.net = nc.NetClient(nc.Http(host, int(port), token, clock), nc.Wifi(wlan, "ssid", "pw", clock, log=print), clock, app.on_config, app.heartbeat, print)
+app.net = nc.NetClient(nc.Http(host, int(port), token, clock), nc.Wifi(wlan, "ssid", "pw", clock, log=print), clock, app.on_config, lambda: dict(app.heartbeat(), simulated=True), print)  # the page says "Simulated display"
 app.net.state_payload = app.world_state
 mhost, mport = args.mqtt.split(":")
 app.live = mqtt.Mqtt(mhost, int(mport), "sim-board", "board", token, clock, app.on_live, (app.live_prefix + "/phone/#",), (app.live_prefix + "/board/online", "0"), log=print)

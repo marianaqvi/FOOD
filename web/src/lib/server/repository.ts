@@ -58,7 +58,60 @@ export interface NewCommand {
   settings_revision?: number | null;
 }
 
+/** This or That. Saved with the settings, so a vote survives a restart. */
+export interface Question {
+  id: string;
+  q: string;
+  left: string;
+  right: string;
+}
+export interface VoteState {
+  questions: Question[];
+  active: (Question & { run: string; closes_at: number; votes: Record<string, 0 | 1> }) | null; // votes: by Mallow id
+  last: (Question & { counts: [number, number]; at: number }) | null;
+  close_time: string; // "12:00", London
+}
+
+export type GameKind = "tennis" | "bounce";
+
+/** An arcade match. Held in memory only: it never outlives the server, and the board has its own time-outs. */
+export interface Seat {
+  mallow_id: string;
+  name: string;
+  color: string;
+  phone: string;
+  key: string; // secret for this seat: the board only takes arrows that carry it
+  seen: number;
+}
+export interface Match {
+  id: string;
+  kind: GameKind;
+  mode: "solo" | "versus";
+  seats: Seat[]; // left player first
+  created: number;
+  ready_at: number | null; // when the display was told to start
+  board: { phase: string; score: [number, number]; winner: number; why: string | null } | null;
+}
+export interface MatchResult {
+  id: string;
+  kind: GameKind;
+  mode: "solo" | "versus";
+  players: { name: string; color: string }[];
+  score: [number, number];
+  winner: number;
+  why: string;
+  at: number;
+}
+export interface GameState {
+  match: Match | null;
+  last: MatchResult | null;
+}
+
 export interface Repository {
+  getVote(): Promise<VoteState>;
+  setVote(state: VoteState): Promise<void>;
+  getGame(): Promise<GameState>;
+  setGame(state: GameState): Promise<void>;
   getSettings(): Promise<Settings>;
   patchSettings(patch: SettingsPatch, ctx: { actor: string; now: number; expectedRevision?: number }): Promise<Ok<Settings> | Fail>;
   undo(ctx: { actor: string; now: number; expectedRevision?: number }): Promise<Ok<Settings> | Fail>;

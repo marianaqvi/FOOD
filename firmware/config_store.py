@@ -269,6 +269,8 @@ class ConfigStore:
             return
         c = _copy(cfg)
         c["command"] = None
+        c.pop("game", None)  # never kept: a match or a vote only comes from a live server
+        c.pop("vote", None)
         self.dirty = c
 
     def flush(self):

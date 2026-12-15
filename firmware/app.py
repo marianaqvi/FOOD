@@ -20,13 +20,20 @@ import config_store
 import habitat
 import isotime
 import power
+import bounce
+import tennis
+import vote
 import textlayout
 import worldapp
 
 TEST_DOT_MS = 15000  # the phone test pixel disappears this long after the last press
 TEST_MOVES = {"left": (-2, 0), "right": (2, 0), "up": (0, -2), "down": (0, 2), "tap": (0, 0)}
+GAME_RELEASE_MS = 700  # no news from a phone: its arrows are let go
+GAME_GONE_MS = 10000  # no news for this long: that player has left and the match ends
+GAME_IDLE_MS = 60000  # nobody has pressed anything: the match ends
+GAME_SEND_MS = 50  # how often the court is sent to the phones
 
-FW_VERSION = "i75w-0.5"
+FW_VERSION = "i75w-0.6"
 STATUS_FILE = "/net_status.txt"  # last log lines + link state, so a run can be inspected afterwards
 STATUS_EVERY_MS = 30000
 RECENT_MAX = 14
@@ -69,6 +76,22 @@ class App:
         self.dot_until = None
         self.acks = []  # replies sent only AFTER the frame with the pixel has been drawn, so the phone times the whole trip
         self.layout_dirty = False
+        # This or That (vote.py): the open vote, drawn whenever no match and no gradient has the panels
+        self.vote = None
+        self.vote_held = False  # the vote is what is on the panels
+        self.vote_last = 0
+        self.vote_acc = 0
+        self.vote_sig = None
+        # arcade (tennis.py, bounce.py): game is what the server asked for, match is the running engine
+        self.game = None
+        self.match = None
+        self.game_done = None  # the report of the last finished match, sent until the next one starts
+        self.game_input = [0, 0]  # when each side was last heard from
+        self.game_active = 0
+        self.game_last = 0
+        self.game_acc = 0
+        self.game_sent = None
+        self.game_phase = None
         self.last_draw = None
         self.last_cur = None
         self.redraws = 0
@@ -130,6 +153,10 @@ class App:
             self.log("app: Mallow world off, classic sheep")
             self.player.stop()
         self.world_on = want
+        if not want and self.game is not None:
+            self._game_finish("display")
+        if not want:
+            self._vote_config(None)
         self._apply_text(cfg.get("text"))
         if want:
             if self.runner is None:
@@ -188,10 +215,232 @@ class App:
             if self.net is not None:
                 self.net.request_heartbeat()
             self.log("app: applied config revision %d" % cfg["revision"])
+        self._game_config(cfg.get("game"))
+        self._vote_config(cfg.get("vote"))
         cmd = cfg["command"]
         if cmd is not None:
             self._command(cmd, cfg["server_time"])
         return True
+
+    # ---- This or That ----
+    def _vote_config(self, v):
+        """Called with every poll: the open vote, or None."""
+        if v is None or not self.world_on or self.runner is None:
+            if self.vote is not None:
+                self.vote = None
+                if self.vote_held:
+                    self.vote_held = False
+                    self.runner.resume()
+                self.log("app: vote over, back to the farm")
+            return
+        try:
+            vid, q, left, right, people = v["id"], v["q"], v["l"], v["r"], v["m"]
+            if not (isinstance(vid, str) and len(vid) == 8 and isinstance(q, str) and 0 < len(q) <= 40):
+                return
+            if not (isinstance(left, str) and isinstance(right, str) and len(left) <= 5 and len(right) <= 5):
+                return
+            if not isinstance(people, list) or not 1 <= len(people) <= vote.MAX_MALLOWS:
+                return
+            for p in people:
+                power.parse_hex(p["c"])
+                if p["s"] not in (-1, 0, 1):
+                    return
+        except Exception:
+            return
+        starts = None
+        if self.vote is None or self.vote.id != vid:
+            self.vote = vote.Vote(vid)
+            self.vote_sig = None
+            here = {a.id: (a.x, a.y) for a in self.runner.world.agents} if self.runner.world is not None else {}
+            if all(p.get("i") in here for p in people):
+                starts = [here[p["i"]] for p in people]  # they walk to the middle from where they are
+            self.log("app: vote %s open" % vid)
+        self.vote.set(v, starts)
+
+    def _vote_tick(self):
+        """One loop step while a vote is open. Returns True if a frame was drawn."""
+        now = self.clock.ms()
+        if self.runner.backdrop_due():  # scheduled gradients still play over a vote
+            if self.vote_held:
+                self.vote_held = False
+                self.runner.resume()
+            return self.runner.tick()
+        self.runner.hold = True
+        if not self.vote_held:
+            self.vote_held = True
+            self.vote_last = now
+            self.vote_acc = 0
+            self.vote_sig = None
+        self.vote_acc = min(self.vote_acc + self.clock.diff(now, self.vote_last), vote.TICK * 4)
+        self.vote_last = now
+        while self.vote_acc >= vote.TICK:
+            self.vote.step()
+            self.vote_acc -= vote.TICK
+        sig = (self.vote.signature(), self.rend.blackout, self.rend.permille)
+        if sig == self.vote_sig:
+            return False
+        self.vote_sig = sig
+        groups, question = self.vote.groups()
+        text = (self.rend.text_pts, self.rend.text_hex, self.rend.text_on)
+        self.rend.set_text(question, tennis.CHALK)  # the question takes the message's place
+        self.rend.set_text_visible(True)
+        self.rend.draw_world(groups, None)
+        self.rend.set_text(text[0], text[1])
+        self.rend.set_text_visible(text[2])
+        return True
+
+    # ---- arcade ----
+    def _game_config(self, g):
+        """Called with every poll: the match the server has arranged, or None."""
+        if g is None:
+            if self.game is not None:
+                if self.match is None:
+                    self._game_finish("exit")
+                else:
+                    self.match.end("exit")
+            return
+        try:
+            gid, mode, players = g["id"], g["mode"], g["p"]
+            kind = g.get("kind", "tennis")
+            if not (isinstance(gid, str) and len(gid) == 8 and mode in ("solo", "versus")):
+                return
+            if kind not in ("tennis", "bounce") or (kind == "bounce" and mode != "solo"):
+                return
+            name = str(players[0].get("n", ""))[:24]
+            if not isinstance(players, list) or len(players) != (1 if mode == "solo" else 2):
+                return
+            keys, colours = [], []
+            for p in players:
+                power.parse_hex(p["c"])
+                if not isinstance(p["k"], str) or not 8 <= len(p["k"]) <= 40:
+                    return
+                keys.append(p["k"])
+                colours.append(p["c"])
+        except Exception:
+            return
+        if (self.game is not None and self.game["id"] == gid) or (self.game_done is not None and self.game_done["id"] == gid):
+            return
+        if not self.world_on or self.runner is None or self.rend.blackout:
+            return
+        if self.game is not None:
+            self._game_finish("exit")
+        self.game = {"id": gid, "kind": kind, "solo": mode == "solo", "keys": keys, "colours": colours, "name": name}
+        self.log("app: %s match %s (%s)" % (kind, gid, mode))
+
+    def _game_report(self):
+        if self.game is None:
+            return self.game_done
+        m = self.match
+        if m is None:
+            return {"id": self.game["id"], "phase": "count", "score": [0, 0], "winner": -1, "why": None}
+        v = m.view()
+        return {"id": self.game["id"], "phase": v["p"], "score": v["s"], "winner": v["w"], "why": v["y"]}
+
+    def _game_finish(self, why=None):
+        """Give the panels back to the world."""
+        if self.game is None:
+            return
+        report = self._game_report()
+        report["phase"] = "done"
+        if why is not None and report["why"] is None:
+            report["why"] = why
+        self.game_done = report
+        self.game = None
+        self.match = None
+        self.game_phase = None
+        if self.runner is not None:
+            self.runner.resume()
+        self.vote_held = False  # an open vote comes back next step
+        if self.world_on:
+            self.rend.set_text_visible(bool(self.rend.text_pts))
+        if self.net is not None:
+            self.net.request_heartbeat()
+        self.log("app: match over (%s)" % (report["why"],))
+
+    def _game_tick(self):
+        """One loop step while a match owns the panels. Returns True if a frame was drawn."""
+        now = self.clock.ms()
+        if self.match is None:
+            self.runner.hold = True
+            drew = self.runner.tick()  # let any gradient fade out first, never cut it
+            if self.runner.bg_kind is not None:
+                return drew
+            g = self.game
+            seed = (now ^ int(g["id"], 16)) & 0xFFFFFFFF
+            self.match = bounce.Bounce(seed, g["name"]) if g["kind"] == "bounce" else tennis.Match(seed, g["solo"])
+            self.game_input = [now, now]
+            self.game_active = now
+            self.game_last = now
+            self.game_acc = 0
+            self.game_sent = None
+        m = self.match
+        self.game_acc += self.clock.diff(now, self.game_last)
+        self.game_last = now
+        if self.game_acc > tennis.TICK * 4:
+            self.game_acc = tennis.TICK * 4
+        if m.phase not in ("over", "done"):
+            if self.rend.blackout:
+                m.end("display")
+            for side in (0, 1):
+                if self.game["solo"] and side == 1:
+                    continue
+                quiet = self.clock.diff(now, self.game_input[side])
+                if quiet > GAME_GONE_MS:
+                    m.end("left")
+                elif quiet > GAME_RELEASE_MS:
+                    m.held[side] = 0
+            if self.clock.diff(now, self.game_active) > GAME_IDLE_MS:
+                m.end("idle")
+        steps = 0
+        while self.game_acc >= tennis.TICK and steps < 4:
+            m.step()
+            self.game_acc -= tennis.TICK
+            steps += 1
+        if not steps and self.game_sent is not None:
+            return False
+        if m.phase != self.game_phase:
+            self.game_phase = m.phase
+            if self.net is not None:
+                self.net.request_heartbeat()
+        view = m.view()
+        colours = self.game["colours"] if len(self.game["colours"]) == 2 else [self.game["colours"][0], tennis.CPU_COLOUR]
+        text_on = self.rend.text_on
+        self.rend.set_text_visible(False)  # no message over a match
+        engine = bounce if self.game["kind"] == "bounce" else tennis
+        self.rend.draw_world(engine.groups(view, colours), None)
+        self.rend.set_text_visible(text_on)
+        if self.live is not None and (self.game_sent is None or self.clock.diff(now, self.game_sent) >= GAME_SEND_MS):
+            self.game_sent = now
+            view["i"] = self.game["id"]
+            self.live.publish(self.live_prefix + "/board/game", json.dumps(view))
+        if m.phase == "done":
+            self._game_finish()
+        return True
+
+    def _on_game_input(self, message):
+        g, m = self.game, self.match
+        if g is None or m is None or len(message) > 120:
+            return
+        try:
+            msg = json.loads(message)
+            side = g["keys"].index(msg["k"])
+            mask = msg["d"]
+            if not isinstance(mask, int) or not 0 <= mask <= 15:
+                return
+            action = msg.get("a")
+        except Exception:
+            return
+        now = self.clock.ms()
+        self.game_input[side] = now
+        if mask or action:
+            self.game_active = now
+        m.set_input(side, mask)
+        if action == "pause":
+            m.pause(True)
+        elif action == "resume":
+            m.pause(False)
+        elif action == "quit":
+            m.end("exit")
 
     def _command(self, cmd, server_time):
         if cmd["id"] == self.last_command:
@@ -209,6 +458,9 @@ class App:
             return  # never play a scene with settings older than the ones it was sent with
         if self.world_on:
             self.last_command = cmd["id"]
+            if cmd["type"] == "backdrop" and self.game is not None and cmd["reaction"] in ("green", "food"):
+                self.log("app: gradient ignored during a match")
+                return
             if cmd["type"] == "backdrop" and self.runner is not None:
                 r = cmd["reaction"]
                 if r == "unlock":
@@ -248,7 +500,10 @@ class App:
 
     # ---- the live channel ----
     def on_live(self, topic, message):
-        """A message from a phone. Only the small, checked test move exists so far; anything else is ignored."""
+        """A message from a phone: tennis arrows or the connection test move. Anything else is ignored."""
+        if topic == self.live_prefix + "/phone/game":
+            self._on_game_input(message)
+            return
         if topic != self.live_prefix + "/phone/test" or not self.world_on or self.runner is None or len(message) > 200:
             return
         try:
@@ -317,6 +572,11 @@ class App:
         return "idle" if self.player.cur in (None, "idle") else "playing"
 
     def world_state(self):
+        if self.game is not None or self.vote_held:
+            return None  # a game or a vote is on the panels, not the world
+        return self._world_state()
+
+    def _world_state(self):
         """A compact picture of the world for the control room: [id, x, y, face, state, clip, frame, ms in frame] per
         Mallow, the world's own clock (which also fixes where the rain falls) and which backdrop is showing."""
         if not self.world_on or self.runner is None or self.runner.world is None:
@@ -343,6 +603,8 @@ class App:
             "uptime_s": self.clock.diff(self.clock.ms(), self.booted_at) // 1000,
         }
         hb["mode"] = "world" if self.world_on else "classic"
+        hb["games"] = self.world_on  # this firmware can run tennis, on the square world only
+        hb["game"] = self._game_report()
         if self.world_on and self.runner is not None:
             sm = self.runner.summary()
             hb["mallows"] = sm["mallows"]
@@ -382,7 +644,12 @@ class App:
     def tick(self):
         drew = False
         if self.world_on and self.runner is not None:
-            drew = self.runner.tick()
+            if self.game is not None:
+                drew = self._game_tick()
+            elif self.vote is not None:
+                drew = self._vote_tick()
+            else:
+                drew = self.runner.tick()
         else:
             self._layout_tick(self.player.tick())
         if self.live is not None:

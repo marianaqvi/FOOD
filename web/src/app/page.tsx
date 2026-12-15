@@ -1,5 +1,5 @@
 import WorldRoom from "@/components/world/WorldRoom";
-import "./world.css";
+import "./farm.css";
 
 export default function Home() {
   return <WorldRoom />;

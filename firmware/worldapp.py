@@ -94,6 +94,7 @@ class WorldRunner:
         self.bd_fault = None
         self.bg_enabled = False  # scheduled gradients (a staff setting from the server)
         self.bg_kind = None  # the backdrop on the panels (or fading), "green" or "food"
+        self.hold = False  # a game is waiting for or using the panels: fade any gradient out and start none
         self.bg_level_ms = 0  # fade position 0..power.BG_RAMP_MS
         self.bg_ms = 0  # time into the video
         self.manual_kind = None
@@ -168,7 +169,27 @@ class WorldRunner:
                 keep.append((aid, ceremony))
         self.pending = keep
 
+    def backdrop_due(self):
+        """Would a gradient be on the panels now if nothing were holding the world back? (A vote makes way for it.)"""
+        if self.world is None:
+            return False
+        self._environment()
+        if self.bg_kind is not None:
+            return True
+        held, self.hold = self.hold, False
+        want = self._want(self.clock.ms())
+        self.hold = held
+        return want is not None
+
     def mark_dirty(self):
+        self.dirty = True
+
+    def resume(self):
+        """The panels are the world's again: carry on from now, without catching up on the time away."""
+        self.hold = False
+        self.last = None
+        self.acc = 0
+        self.last_draw = None
         self.dirty = True
 
     # ---- backgrounds ----
@@ -218,7 +239,7 @@ class WorldRunner:
         return "on" if self.bg_enabled else "off"
 
     def _want(self, now):
-        if self.locked or self.bd_fault is not None or self.rend.blackout:
+        if self.locked or self.bd_fault is not None or self.rend.blackout or self.hold:
             return None
         if self.manual_kind is not None:
             if self.clock.diff(now, self.manual_end) < 0:

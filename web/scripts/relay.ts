@@ -24,10 +24,13 @@ interface Client {
   kill: () => void;
   will?: { topic: string; message: string; retain: boolean };
   authed: boolean;
+  role: "phone" | "board"; // phones may only send under .../phone/ and listen under .../board/
   keepalive: number;
   seen: number;
 }
 const MAX_CLIENTS = 64;
+/** Whose side of the conversation a topic belongs to: the first "phone" or "board" level in it. */
+const lane = (topic: string) => topic.split("/").find((p) => p === "phone" || p === "board");
 const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
 export function startRelay(opts: RelayOptions) {
@@ -63,19 +66,23 @@ export function startRelay(opts: RelayOptions) {
       }
       if (f & 0x80) [, at] = readString(body, at);
       const password = f & 0x40 ? readString(body, at)[0] : "";
-      if (!opts.passwords.some((p) => p && same(p, password))) {
+      const which = opts.passwords.findIndex((p) => p && same(p, password)); // the first password is the phones'
+      if (which < 0) {
         c.send(packet(CONNACK, 0, [0, 5]));
         return gone(c, true);
       }
       for (const other of clients) if (other !== c && other.authed && other.id === c.id) gone(other, false);
       c.authed = true;
+      c.role = which === 0 ? "phone" : "board";
+      if (c.role === "phone") c.will = undefined;
       c.send(packet(CONNACK, 0, [0, 0]));
       return;
     }
     if (!c.authed) return gone(c, true);
     if (type === PUBLISH) {
       const m = readPublish({ type, flags, body });
-      publish(m.topic, m.message, m.retain);
+      if (c.role === "phone" && lane(m.topic) !== "phone") return; // a phone cannot pretend to be the display
+      publish(m.topic, m.message, c.role === "board" && m.retain);
     } else if (type === SUBSCRIBE) {
       let at = 2;
       const codes: number[] = [];
@@ -83,6 +90,10 @@ export function startRelay(opts: RelayOptions) {
       while (at < body.length && c.subs.length < 16) {
         const [f, a] = readString(body, at);
         at = a + 1;
+        if (c.role === "phone" && lane(f) !== "board") {
+          codes.push(0x80); // a phone cannot listen in on other phones' arrows
+          continue;
+        }
         c.subs.push(f);
         added.push(f);
         codes.push(0);
@@ -93,7 +104,7 @@ export function startRelay(opts: RelayOptions) {
     else if (type === DISCONNECT) gone(c, true);
   }
   function attach(send: (b: Uint8Array) => void, kill: () => void) {
-    const c: Client = { id: "", subs: [], send, kill, authed: false, keepalive: 10, seen: Date.now() };
+    const c: Client = { id: "", subs: [], send, kill, authed: false, role: "phone", keepalive: 10, seen: Date.now() };
     if (clients.size >= MAX_CLIENTS) {
       kill();
       return null;

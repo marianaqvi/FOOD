@@ -3,17 +3,18 @@ import { useEffect, useRef } from "react";
 import { ANIMS, EFFECTS, POSES } from "@/lib/world";
 
 /** One Mallow drawn from the canonical masks (never redrawn), playing one of the canonical animations. */
-export default function MallowSprite({ colour, anim = "idle", cell = 6, accessory = "#E8D68F", flip = false, label }: { colour: string; anim?: string; cell?: number; accessory?: string; flip?: boolean; label?: string }) {
+export default function MallowSprite({ colour, anim = "idle", cell = 6, accessory = "#E8D68F", flip = false, label, rows = 14, top = 5, gap = 1 }: { colour: string; anim?: string; cell?: number; accessory?: string; flip?: boolean; label?: string; rows?: number; top?: number; gap?: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const COLS = 15; // 9 body + room for accessories on either side
-  const ROWS = 14;
+  const ROWS = rows;
   const OX = 3;
-  const OY = 5;
+  const OY = top;
   useEffect(() => {
     const cv = ref.current;
     const ctx = cv?.getContext("2d");
     if (!cv || !ctx) return;
-    const a = ANIMS[anim] ?? ANIMS.idle;
+    // "still" is the plain open-eyed face, as drawn in the games
+    const a = anim === "still" ? { loop: true, frames: [{ pose: "idle", dur: 1000, dy: 0, fx: [] as string[] }] } : (ANIMS[anim] ?? ANIMS.idle);
     const total = a.frames.reduce((s, f) => s + f.dur, 0) + (a.loop ? 0 : 900);
     let raf = 0;
     const t0 = performance.now();
@@ -36,7 +37,7 @@ export default function MallowSprite({ colour, anim = "idle", cell = 6, accessor
       const put = (x: number, y: number, c: string) => {
         const px = flip ? 8 - x : x;
         ctx.fillStyle = c;
-        ctx.fillRect((OX + px) * cell, (OY + y + f.dy) * cell, cell - 1, cell - 1);
+        ctx.fillRect((OX + px) * cell, (OY + y + f.dy) * cell, cell - gap, cell - gap);
       };
       const pose = POSES[f.pose];
       for (let y = 0; y < 9; y++) for (let x = 0; x < 9; x++) if ((pose[y] >> (8 - x)) & 1) put(x, y, colour);
@@ -47,6 +48,6 @@ export default function MallowSprite({ colour, anim = "idle", cell = 6, accessor
     };
     raf = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(raf);
-  }, [anim, cell, colour, accessory, flip]);
+  }, [anim, cell, colour, accessory, flip, ROWS, OY, gap]);
   return <canvas ref={ref} width={COLS * cell} height={ROWS * cell} role="img" aria-label={label ?? "A Mallow"} className="sprite" />;
 }

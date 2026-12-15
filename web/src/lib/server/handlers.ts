@@ -27,7 +27,9 @@ import type { RateLimiter } from "./rate-limit";
 import type { Command, Repository } from "./repository";
 import type { WeatherSource } from "./weather";
 import { atOffice, clientIp } from "./office";
-import { claim, join as joinWorld, purgeGuests, rosterView, PHONE_ID, type RosterFail } from "./roster";
+import { boardReport, deviceGame, exitMatch, gameView, joinMatch, refreshGame, startMatch, touchSeat } from "./game";
+import { addQuestion, castVote, closeVote, deleteQuestion, deviceVote, refreshVote, setCloseTime, startVote, voteView } from "./ballot";
+import { claim, join as joinWorld, purgeGuests, rosterView, PHONE_ID, type RosterFail, londonDate } from "./roster";
 
 export interface Deps {
   repo: Repository;
@@ -44,7 +46,8 @@ type Guard = { actor: string } | Response;
 
 async function staff(req: Request, d: Deps, mutating: boolean): Promise<Guard> {
   if (d.env.problems.length) return fail(503, "not_configured", d.env.problems);
-  if (!d.limiter.check(`staff:${clientKey(req)}`, 240, 60_000, d.now())) return fail(429, "rate_limited", ["slow down"]);
+  // one budget per phone (on the office network every phone can look like the same address), and one for the address
+  if (!d.limiter.check(`staff:${clientKey(req)}:${phoneOf(req) ?? ""}`, 300, 60_000, d.now()) || !d.limiter.check(`net:${clientKey(req)}`, 3000, 60_000, d.now())) return fail(429, "rate_limited", ["slow down"]);
   if (d.env.access === "office") {
     if (!(await inOffice(req, d))) return fail(403, "too_far", ["You're a bit too far from the Mallow World."]);
   } else if (d.env.mode === "prod" && !sessionValid(req, d.env, d.now())) return fail(401, "unauthorized", ["sign in first"]);
@@ -72,7 +75,9 @@ export async function deviceConfig(req: Request, d: Deps): Promise<Response> {
   await d.repo.recordBoardAddress(clientIp(req));
   await purgeGuests(d.repo, now);
   const [settings, command] = await Promise.all([d.repo.getSettings(), d.repo.servableCommand(now)]);
-  return json(buildDeviceConfig(settings, command, d.assetVersion(), iso(now), d.weather.current(now).raining));
+  const game = deviceGame(await refreshGame(d.repo, settings, now));
+  const vote = deviceVote(await refreshVote(d.repo, now), settings);
+  return json(buildDeviceConfig(settings, command, d.assetVersion(), iso(now), d.weather.current(now).raining, game, vote));
 }
 
 export async function deviceHeartbeat(req: Request, d: Deps): Promise<Response> {
@@ -84,6 +89,7 @@ export async function deviceHeartbeat(req: Request, d: Deps): Promise<Response> 
   if (!v.ok) return fail(422, "invalid", v.errors);
   const now = d.now();
   await d.repo.recordHeartbeat(v.value, now);
+  if (v.value.game) await boardReport(d.repo, v.value.game, now);
   await d.repo.recordBoardAddress(clientIp(req));
   const settings = await d.repo.getSettings();
   return json({ ok: true, server_time: iso(now), settings_revision: settings.revision });
@@ -405,7 +411,7 @@ export async function postRoster(req: Request, d: Deps): Promise<Response> {
     }
   } else {
     if (typeof b.id !== "string" || (b.role !== "regular" && b.role !== "guest")) return fail(422, "invalid", ["id and role (regular or guest) are needed"]);
-    const r = await d.repo.patchSettings({ world: { ops: [{ op: "update", id: b.id, role: b.role }] } }, { actor: g.actor, now });
+    const r = await d.repo.patchSettings({ world: { ops: [{ op: "update", id: b.id, role: b.role, ...(b.role === "guest" ? { joined_on: londonDate(now) } : {}) }] } }, { actor: g.actor, now }); // guests are dated: they leave at midnight
     if (!r.ok) problem = { status: 422, code: "invalid", message: r.errors.join("; ") };
   }
   if (problem) return fail(problem.status, problem.code, [problem.message]);
@@ -418,4 +424,73 @@ export async function getLive(req: Request, d: Deps): Promise<Response> {
   if (g instanceof Response) return g;
   const host = (req.headers.get("host") ?? "localhost").replace(/:\d+$/, "");
   return json({ url: d.env.liveUrl ?? `ws://${host}:9001`, username: d.env.liveUser, password: d.env.livePassword ?? "", prefix: `mallow/${d.env.deviceId}` });
+}
+
+// ---- phones: tennis matches -----------------------------------------------------------------------------------
+export async function getGame(req: Request, d: Deps): Promise<Response> {
+  const g = await staff(req, d, false);
+  if (g instanceof Response) return g;
+  const phone = phoneOf(req);
+  const now = d.now();
+  if (phone) await touchSeat(d.repo, phone, now);
+  return json(await gameView(d.repo, await d.repo.getSettings(), phone, now));
+}
+
+export async function postGame(req: Request, d: Deps): Promise<Response> {
+  const g = await staff(req, d, true);
+  if (g instanceof Response) return g;
+  const phone = phoneOf(req);
+  if (!phone) return fail(422, "invalid", ["x-phone: missing or malformed"]);
+  const body = await readJson(req, 256);
+  if (!body.ok) return body.res;
+  const b = (body.value ?? {}) as Record<string, unknown>;
+  const extra = Object.keys(b).filter((k) => k !== "action" && !(b.action === "start" && (k === "mode" || k === "kind")));
+  if (extra.length) return fail(422, "invalid", extra.map((k) => `${k}: unknown field`));
+  const now = d.now();
+  const settings = await purgeGuests(d.repo, now);
+  let problem: RosterFail | null = null;
+  if (b.action === "start") {
+    if (b.mode !== "solo" && b.mode !== "versus") return fail(422, "invalid", ["mode: solo or versus"]);
+    const kind = b.kind ?? "tennis";
+    if ((kind !== "tennis" && kind !== "bounce") || (kind === "bounce" && b.mode !== "solo")) return fail(422, "invalid", ["kind: tennis, or bounce for one player"]);
+    problem = await startMatch(d.repo, settings, phone, b.mode, now, kind);
+  } else if (b.action === "join") problem = await joinMatch(d.repo, settings, phone, now);
+  else if (b.action === "exit") await exitMatch(d.repo, phone, now);
+  else return fail(422, "invalid", ["action: start, join or exit"]);
+  if (problem) return fail(problem.status, problem.code, [problem.message]);
+  return json(await gameView(d.repo, settings, phone, now));
+}
+
+// ---- phones: This or That ---------------------------------------------------------------------------------------
+export async function getVote(req: Request, d: Deps): Promise<Response> {
+  const g = await staff(req, d, false);
+  if (g instanceof Response) return g;
+  const now = d.now();
+  return json(await voteView(d.repo, await d.repo.getSettings(), phoneOf(req), now));
+}
+
+export async function postVote(req: Request, d: Deps): Promise<Response> {
+  const g = await staff(req, d, true);
+  if (g instanceof Response) return g;
+  const phone = phoneOf(req);
+  if (!phone) return fail(422, "invalid", ["x-phone: missing or malformed"]);
+  const body = await readJson(req, 512);
+  if (!body.ok) return body.res;
+  const b = (body.value ?? {}) as Record<string, unknown>;
+  const allowed: Record<string, string[]> = { add: ["q", "left", "right"], delete: ["id"], start: ["id"], vote: ["side"], done: [], time: ["close_time"] };
+  const action = typeof b.action === "string" && Object.prototype.hasOwnProperty.call(allowed, b.action) ? b.action : null;
+  if (!action) return fail(422, "invalid", ["action: add, delete, start, vote, done or time"]);
+  const extra = Object.keys(b).filter((k) => k !== "action" && !allowed[action].includes(k));
+  if (extra.length) return fail(422, "invalid", extra.map((k) => `${k}: unknown field`));
+  const now = d.now();
+  const settings = await purgeGuests(d.repo, now);
+  const problem =
+    action === "add" ? await addQuestion(d.repo, b.q, b.left, b.right, now)
+    : action === "delete" ? await deleteQuestion(d.repo, b.id, now)
+    : action === "start" ? await startVote(d.repo, b.id, now)
+    : action === "vote" ? await castVote(d.repo, settings, phone, b.side, now)
+    : action === "done" ? await closeVote(d.repo, now)
+    : await setCloseTime(d.repo, b.close_time, now);
+  if (problem) return fail(problem.status, problem.code, [problem.message]);
+  return json(await voteView(d.repo, settings, phone, now));
 }

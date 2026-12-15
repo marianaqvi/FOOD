@@ -34,7 +34,7 @@ FW = os.path.join(ROOT, "firmware")
 CODE = [
     ("/power.py", "power.py"), ("/hwtest_common.py", "hwtest_common.py"), ("/renderer.py", "renderer.py"), ("/player.py", "player.py"),
     ("/fallback.py", "fallback.py"), ("/isotime.py", "isotime.py"), ("/config_store.py", "config_store.py"),
-    ("/network_client.py", "network_client.py"), ("/mqtt.py", "mqtt.py"), ("/app.py", "app.py"), ("/habitat.py", "habitat.py"), ("/clockmodel.py", "clockmodel.py"), ("/backdrop.py", "backdrop.py"), ("/wordmarkdata.py", "wordmarkdata.py"), ("/world.py", "world.py"), ("/worldapp.py", "worldapp.py"), ("/mallowdata.py", "mallowdata.py"), ("/layout.py", "layout.py"), ("/textlayout.py", "textlayout.py"), ("/fontdata.py", "fontdata.py"),
+    ("/network_client.py", "network_client.py"), ("/mqtt.py", "mqtt.py"), ("/tennis.py", "tennis.py"), ("/bounce.py", "bounce.py"), ("/vote.py", "vote.py"), ("/app.py", "app.py"), ("/habitat.py", "habitat.py"), ("/clockmodel.py", "clockmodel.py"), ("/backdrop.py", "backdrop.py"), ("/wordmarkdata.py", "wordmarkdata.py"), ("/world.py", "world.py"), ("/worldapp.py", "worldapp.py"), ("/mallowdata.py", "mallowdata.py"), ("/layout.py", "layout.py"), ("/textlayout.py", "textlayout.py"), ("/fontdata.py", "fontdata.py"),
     ("/main.py", os.path.join("tools", "stage_runner_main.py")),
 ]
 SHA = ("import hashlib, binascii, gc\ngc.collect()\nh = hashlib.sha256()\nf = open(%r, 'rb')\n"

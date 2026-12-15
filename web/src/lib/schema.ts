@@ -77,7 +77,7 @@ export interface WorldSettings {
 }
 export type MallowOp =
   | { op: "add"; id: string; name: string; color: Hex; role?: Role; joined_on?: string }
-  | { op: "update"; id: string; name?: string; color?: Hex; role?: Role }
+  | { op: "update"; id: string; name?: string; color?: Hex; role?: Role; joined_on?: string }
   | { op: "remove"; id: string };
 export interface WorldPatch {
   enabled?: boolean;
@@ -437,7 +437,7 @@ export function validateSettingsPatch(input: unknown): Result<SettingsPatch> {
               unknownKeys(m, ["op", "id", "name", "color", "role"], `${where}.`, errors);
               const f = mallowFields(m, where, false);
               if (!("name" in m) && !("color" in m) && !("role" in m)) errors.push(`${where}: nothing to change`);
-              if (f.id && ("name" in m ? f.name : true) && ("color" in m ? f.color : true)) ops.push({ op: "update", id: f.id, ...("name" in m ? { name: f.name } : {}), ...("color" in m ? { color: f.color } : {}), ...(f.role ? { role: f.role } : {}) } as MallowOp);
+              if (f.id && ("name" in m ? f.name : true) && ("color" in m ? f.color : true)) ops.push({ op: "update", id: f.id, ...("name" in m ? { name: f.name } : {}), ...("color" in m ? { color: f.color } : {}), ...(f.role ? { role: f.role } : {}), ...(f.joined_on ? { joined_on: f.joined_on } : {}) } as MallowOp);
             } else if (m.op === "remove") {
               unknownKeys(m, ["op", "id"], `${where}.`, errors);
               const id = typeof m.id === "string" && MALLOW_ID.test(m.id) ? m.id : undefined;
@@ -484,7 +484,7 @@ export function applyPatch(base: Settings, patch: SettingsPatch): Result<Setting
         next.world.mallows.push({ id: op.id, name: op.name, color: op.color, ...(op.role ? { role: op.role } : {}), ...(op.joined_on ? { joined_on: op.joined_on } : {}) });
         next.world.enabled = true; // introducing a Mallow switches the world on
       } else if (i < 0) errors.push(`world.ops: no Mallow with id ${op.id}`);
-      else if (op.op === "update") Object.assign(next.world.mallows[i], { ...(op.name !== undefined ? { name: op.name } : {}), ...(op.color !== undefined ? { color: op.color } : {}), ...(op.role !== undefined ? { role: op.role } : {}) });
+      else if (op.op === "update") Object.assign(next.world.mallows[i], { ...(op.name !== undefined ? { name: op.name } : {}), ...(op.color !== undefined ? { color: op.color } : {}), ...(op.role !== undefined ? { role: op.role } : {}), ...(op.joined_on !== undefined ? { joined_on: op.joined_on } : {}) });
       else next.world.mallows.splice(i, 1);
     }
     if (next.world.mallows.length > next.world.places) errors.push(`world.mallows: the world holds at most ${next.world.places} Mallows`);
@@ -637,6 +637,8 @@ export interface DeviceCommand {
   requires_revision: number | null; // the settings revision this command was sent with: play it only once applied
 }
 export interface DeviceConfig {
+  game?: DeviceGame;
+  vote?: DeviceVote;
   schema_version: number;
   revision: number;
   asset_version: string;
@@ -660,8 +662,10 @@ export function effectiveColors(s: Settings): Colors {
   return { ...s.colors, effects: s.effects_linked ? s.colors.sheep_a : s.colors.effects };
 }
 
-export function buildDeviceConfig(s: Settings, command: DeviceCommand | null, assetVersion: string, nowIso: string, raining = false): DeviceConfig {
+export function buildDeviceConfig(s: Settings, command: DeviceCommand | null, assetVersion: string, nowIso: string, raining = false, game: DeviceGame | null = null, vote: DeviceVote | null = null): DeviceConfig {
   return {
+    ...(game ? { game } : {}),
+    ...(vote ? { vote } : {}),
     schema_version: SCHEMA_VERSION,
     revision: s.revision,
     asset_version: assetVersion,
@@ -714,6 +718,8 @@ export function validateWorldSnapshot(input: unknown): Result<WorldSnapshot> {
 }
 
 export interface Heartbeat {
+  games?: boolean; // this firmware can run matches
+  game?: { id: string; phase: string; score: [number, number]; winner: number; why: string | null } | null;
   fw_version: string;
   asset_version: string;
   config_revision: number;
@@ -735,12 +741,28 @@ export interface Heartbeat {
   backdrop?: "green" | "food" | null; // what is actually on the panels
 }
 
+const GAME_PHASES: readonly string[] = ["count", "play", "point", "paused", "over", "done"];
+/** What the board is told about a match: who plays which side, their colour and the secret for their arrows. */
+export interface DeviceVote {
+  id: string;
+  q: string;
+  l: string;
+  r: string;
+  m: { i: string; c: string; s: number }[]; // s: -1 not voted, 0 left, 1 right
+}
+export interface DeviceGame {
+  id: string;
+  kind: "tennis" | "bounce";
+  mode: "solo" | "versus";
+  p: { c: string; k: string; n: string }[];
+}
+
 export function validateHeartbeat(input: unknown): Result<Heartbeat> {
   const errors: string[] = [];
   if (!isObj(input)) return { ok: false, errors: ["body must be an object"] };
   unknownKeys(
     input,
-    ["fw_version", "asset_version", "config_revision", "last_command_id", "reaction", "state", "blackout", "brightness_permille", "effective_cap_permille", "uptime_s", "free_ram", "rssi", "simulated", "mode", "mallows", "time_synced", "takeover", "backgrounds", "backdrop"],
+    ["fw_version", "asset_version", "config_revision", "last_command_id", "reaction", "state", "blackout", "brightness_permille", "effective_cap_permille", "uptime_s", "free_ram", "rssi", "simulated", "mode", "mallows", "time_synced", "takeover", "backgrounds", "backdrop", "games", "game"],
     "",
     errors,
   );
@@ -805,6 +827,19 @@ export function validateHeartbeat(input: unknown): Result<Heartbeat> {
   if ("backdrop" in input) {
     if (input.backdrop !== null && input.backdrop !== "green" && input.backdrop !== "food") errors.push("backdrop: green, food or null");
     else out.backdrop = input.backdrop as "green" | "food" | null;
+  }
+  if ("games" in input) {
+    if (typeof input.games !== "boolean") errors.push("games: must be a boolean");
+    else out.games = input.games;
+  }
+  if ("game" in input) {
+    const g = input.game;
+    if (g === null) out.game = null;
+    else if (!isObj(g) || typeof g.id !== "string" || !/^[0-9a-f]{8}$/.test(g.id) || typeof g.phase !== "string" || !GAME_PHASES.includes(g.phase)) errors.push("game: unknown shape");
+    else if (!Array.isArray(g.score) || g.score.length !== 2 || !g.score.every((n) => Number.isInteger(n) && (n as number) >= 0 && (n as number) <= 999)) errors.push("game.score: two numbers");
+    else if (g.winner !== -1 && g.winner !== 0 && g.winner !== 1) errors.push("game.winner: -1, 0 or 1");
+    else if (g.why !== null && (typeof g.why !== "string" || !/^[a-z]{1,12}$/.test(g.why))) errors.push("game.why: a short word or null");
+    else out.game = { id: g.id, phase: g.phase, score: [g.score[0] as number, g.score[1] as number], winner: g.winner, why: g.why };
   }
   if ("simulated" in input) {
     if (typeof input.simulated !== "boolean") errors.push("simulated: must be a boolean");

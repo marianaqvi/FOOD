@@ -73,7 +73,7 @@ export default function TestScreen() {
   const last = times.length ? times[times.length - 1] : null;
   return (
     <div className="room w-test">
-      <p><Link href="/">← Mallow World</Link></p>
+      <p><Link href="/">← FOOD FARM</Link></p>
       <h2>Connection test</h2>
       <p className="w-conn" role="status"><span className="w-dot" data-on={state === "online"} aria-hidden /> Relay {state}{state === "online" ? ` · display ${board === null ? "not heard from yet" : board ? "connected" : "offline"}` : ""}</p>
       {problem && <p className="problem">{problem}</p>}

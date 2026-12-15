@@ -32,7 +32,7 @@ describe("relay", () => {
     return l;
   };
   beforeAll(async () => {
-    relay = startRelay({ tcpPort: 0, wsPort: 0, host: "127.0.0.1", passwords: ["key"] });
+    relay = startRelay({ tcpPort: 0, wsPort: 0, host: "127.0.0.1", passwords: ["key", "board-key"] });
     await relay.ready;
   });
   afterAll(() => {
@@ -41,7 +41,7 @@ describe("relay", () => {
   });
 
   it("carries a message from one client to another quickly, keeps retained ones, and refuses a wrong password", async () => {
-    const a = client("phone-a");
+    const a = client("board", "board-key"); // only the display may speak as the display
     const b = client("phone-b");
     const got: string[] = [];
     b.subscribe("board/test", (m) => got.push(m));
@@ -61,5 +61,24 @@ describe("relay", () => {
     const bad = client("phone-x", "nope");
     await new Promise((r) => setTimeout(r, 200));
     expect(bad.state).not.toBe("online");
+  });
+
+  it("keeps phones to their own lane: no pretending to be the display, no listening to other phones' arrows", async () => {
+    const phone = client("phone-d");
+    const other = client("phone-e");
+    const board = client("board-2", "board-key");
+    const atPhone: string[] = [];
+    const atBoard: string[] = [];
+    other.subscribe("board/game", (m) => atPhone.push(m));
+    other.subscribe("phone/game", (m) => atPhone.push(m));
+    board.subscribe("phone/game", (m) => atBoard.push(m));
+    await until(() => [phone, other, board].every((c) => c.state === "online"));
+    await new Promise((r) => setTimeout(r, 50));
+    phone.publish("board/game", "fake court");
+    phone.publish("phone/game", "my arrows");
+    await until(() => atBoard.length === 1);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(atBoard).toEqual(["my arrows"]);
+    expect(atPhone).toEqual([]);
   });
 });

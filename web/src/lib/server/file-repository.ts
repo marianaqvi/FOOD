@@ -13,7 +13,7 @@ import {
   type Settings,
   type SettingsPatch,
 } from "../schema";
-import type { Command, DeviceRecord, Fail, HistoryEntry, NewCommand, Ok, Repository } from "./repository";
+import type { Command, DeviceRecord, Fail, HistoryEntry, NewCommand, Ok, Repository, GameState, VoteState } from "./repository";
 
 interface HistoryRecord extends HistoryEntry {
   before: SettingsPatchable | null; // settings snapshot taken before the change (kind 'settings')
@@ -27,6 +27,7 @@ interface State {
   commands: Command[];
   owners?: Record<string, { phone: string; seen: number }>;
   board_ip?: string | null;
+  vote?: VoteState;
 }
 
 const MAX_HISTORY = 50;
@@ -48,6 +49,7 @@ export class FileRepository implements Repository {
   private state: State;
   private world: { snapshot: WorldSnapshot; received_at: number } | null = null;
   private device: DeviceRecord | null = null; // in memory on purpose: "online" must come from a real heartbeat
+  private game: GameState = { match: null, last: null }; // in memory: a match never survives a restart
   private chain: Promise<unknown> = Promise.resolve();
   /** Set when the state file was unreadable at start (a copy was kept next to it). */
   recoveredFrom: string | null = null;
@@ -74,7 +76,7 @@ export class FileRepository implements Repository {
         const settings: Settings = { ...merged.value, revision: Number.isInteger(revision) && revision >= 1 ? revision : 1, updated_at: String(updated_at ?? ""), blackout: blackout === true };
         if (candidate !== this.path) this.recoveredFrom = candidate;
         const owners = raw.owners && typeof raw.owners === "object" ? raw.owners : {};
-        return { version: 1, settings, history: raw.history.slice(-MAX_HISTORY), commands: raw.commands.slice(-MAX_COMMANDS), owners, board_ip: typeof raw.board_ip === "string" ? raw.board_ip : null };
+        return { version: 1, settings, history: raw.history.slice(-MAX_HISTORY), commands: raw.commands.slice(-MAX_COMMANDS), owners, board_ip: typeof raw.board_ip === "string" ? raw.board_ip : null, ...(Array.isArray(raw.vote?.questions) ? { vote: raw.vote as VoteState } : {}) };
       } catch {
         try {
           copyFileSync(candidate, `${this.path}.corrupt-${Date.now()}`);
@@ -331,6 +333,27 @@ export class FileRepository implements Repository {
   recordWorld(snapshot: WorldSnapshot, now: number) {
     return this.run(() => {
       this.world = { snapshot, received_at: now };
+    });
+  }
+
+  getVote() {
+    return this.run(() => JSON.parse(JSON.stringify(this.state.vote ?? { questions: [], active: null, last: null, close_time: "12:00" })) as VoteState);
+  }
+
+  setVote(vote: VoteState) {
+    return this.run(() => {
+      if (JSON.stringify(vote) === JSON.stringify(this.state.vote)) return; // polling must not rewrite the file
+      this.state.vote = JSON.parse(JSON.stringify(vote)) as VoteState;
+      this.persist();
+    });
+  }
+
+  getGame() {
+    return this.run(() => JSON.parse(JSON.stringify(this.game)) as GameState);
+  }
+  setGame(state: GameState) {
+    return this.run(() => {
+      this.game = JSON.parse(JSON.stringify(state)) as GameState;
     });
   }
 
