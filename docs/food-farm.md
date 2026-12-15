@@ -41,8 +41,7 @@ The page labels this "Simulated display".
 - The roster and "Which Mallow are you?" are one section: selecting a bubble edits, "This is me" claims.
 
 ## Not done
-- The board still has the older firmware: it needs a deploy (owner approval, USB) before any game or vote can show
-  on the panels. With no practice mode, Tennis and Bounce cannot be played until then (voting still counts).
+- The board has the game firmware (2026-12-14). No game or vote has been watched on the physical panels yet.
 - Nothing is hosted: the Mac must be on, and voting from home is not possible.
 - Not tried on real phones.
 
